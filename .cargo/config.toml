@@ -42,3 +42,7 @@ RUST_LOG = "debug"
 # Environment variable to suppress warnings in test mode
 # Usage: RUSTFLAGS="-A unused-variables -A unused-imports -A dead-code" cargo test
 CARGO_TEST_RUSTFLAGS = "-A unused-variables -A unused-imports -A dead-code -A unused-mut -A unused-assignments"
+
+[registries.captain]
+index = "sparse+https://cargo.artify.monster/t/captain/"
+credential-provider = ["cargo:token"]
