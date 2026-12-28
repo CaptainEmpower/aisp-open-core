@@ -2,7 +2,7 @@
 
 **A Rust implementation that parses [AISP](#reference) documents and checks their `⟦Γ⟧` rules with the Z3 SMT solver.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-yellow.svg)](#license)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Z3](https://img.shields.io/badge/Verification-Z3-blue.svg)](https://github.com/Z3Prover/z3)
 
@@ -152,7 +152,8 @@ use aisp_core::validator; // run the verification pipeline
 
 ## License
 
-This repository is licensed under **MIT OR Apache-2.0** (see `LICENSE`).
+This repository is licensed under **MIT OR Apache-2.0**, at your option (see
+[`LICENSE`](LICENSE) for MIT and [`LICENSE-APACHE`](LICENSE-APACHE) for Apache-2.0).
 
 The AISP language specification it implements is the work of Bradley Ross; see
 the [upstream reference](#reference) for the specification's own terms and
