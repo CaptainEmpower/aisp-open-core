@@ -38,6 +38,14 @@ impl TypeContentParser {
             return TypeExpression::Set(Box::new(element_type));
         }
 
+        // Handle power sets: 𝒫(T)
+        if let Some(inner) = type_text
+            .strip_prefix("𝒫(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            return TypeExpression::Set(Box::new(Self::parse_type_expression(inner)));
+        }
+
         // Handle union types: Type1 | Type2 | Type3
         if type_text.contains('|') {
             let types: Vec<TypeExpression> = type_text

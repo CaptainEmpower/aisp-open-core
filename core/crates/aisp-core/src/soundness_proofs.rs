@@ -19,9 +19,19 @@
 //! 3. **Semantic Soundness**: Semantic analysis preserves structural validity
 //! 4. **Logical Soundness**: Formal verification preserves semantic validity
 //!
-//! Each phase includes invariant preservation proofs and compositional reasoning.
+//! ## Status
+//!
+//! Nothing here has been proved. The phases, conditions and invariants state the
+//! proof *obligations*; no checker discharges them, so every `verified` flag is
+//! `false` and [`SoundnessVerifier::verify_proof`] returns an error. What does run
+//! is [`SoundnessChecker::verify_proof_with_tests`], which looks for documents the
+//! analyser accepts although their semantics are invalid.
 
-use crate::{ast::*, error::AispResult, formal_semantics::*};
+use crate::{
+    ast::*,
+    error::{AispError, AispResult},
+    formal_semantics::*,
+};
 use serde::{Deserialize, Serialize};
 
 /// Soundness proof state for tracking validation correctness
@@ -150,8 +160,9 @@ impl SoundnessChecker {
 
         let global_invariants = self.define_global_invariants();
 
-        let verified = phases.iter().all(|p| p.verified)
-            && self.check_invariant_preservation(&global_invariants)?;
+        // The invariants' `preservation_proof` is prose that nothing checks, so
+        // the phases alone cannot establish soundness.
+        let verified = false;
 
         Ok(SoundnessProof {
             phases,
@@ -167,7 +178,7 @@ impl SoundnessChecker {
             id: "input_utf8".to_string(),
             formula: "∀d:Input. valid_utf8(d)".to_string(),
             description: "Input is valid UTF-8".to_string(),
-            verified: true,
+            verified: false,
         }];
 
         let postconditions = vec![
@@ -175,14 +186,14 @@ impl SoundnessChecker {
                 id: "parse_success_implies_syntax_valid".to_string(),
                 formula: "∀d:Input. parse(d) = Success(ast) ⟹ syntactically_valid(d)".to_string(),
                 description: "Successful parsing implies syntactic validity".to_string(),
-                verified: true,
+                verified: false,
             },
             Condition {
                 id: "parse_preserves_structure".to_string(),
                 formula: "∀d:Input. parse(d) = Success(ast) ⟹ structure_preserved(d, ast)"
                     .to_string(),
                 description: "Parsing preserves document structure".to_string(),
-                verified: true,
+                verified: false,
             },
         ];
 
@@ -192,7 +203,7 @@ impl SoundnessChecker {
             postconditions,
             invariants_preserved: vec!["utf8_validity".to_string()],
             proof_method: ProofMethod::StructuralInduction,
-            verified: true,
+            verified: false,
         })
     }
 
@@ -202,7 +213,7 @@ impl SoundnessChecker {
             id: "syntactically_valid".to_string(),
             formula: "syntactically_valid(document)".to_string(),
             description: "Document is syntactically valid".to_string(),
-            verified: true,
+            verified: false,
         }];
 
         let postconditions = vec![
@@ -210,13 +221,13 @@ impl SoundnessChecker {
                 id: "ast_well_formed".to_string(),
                 formula: "∀ast:AST. build_ast(d) = ast ⟹ well_formed(ast)".to_string(),
                 description: "Generated AST is well-formed".to_string(),
-                verified: true,
+                verified: false,
             },
             Condition {
                 id: "required_blocks_present".to_string(),
                 formula: "∀ast:AST. well_formed(ast) ⟹ has_required_blocks(ast)".to_string(),
                 description: "Well-formed AST has required blocks".to_string(),
-                verified: true,
+                verified: false,
             },
         ];
 
@@ -226,7 +237,7 @@ impl SoundnessChecker {
             postconditions,
             invariants_preserved: vec!["block_integrity".to_string()],
             proof_method: ProofMethod::NaturalDeduction,
-            verified: true,
+            verified: false,
         })
     }
 
@@ -236,7 +247,7 @@ impl SoundnessChecker {
             id: "well_formed_ast".to_string(),
             formula: "well_formed(ast)".to_string(),
             description: "AST is well-formed".to_string(),
-            verified: true,
+            verified: false,
         }];
 
         let postconditions = vec![
@@ -245,13 +256,13 @@ impl SoundnessChecker {
                 formula: "∀ast:AST. semantic_analysis(ast) = Valid ⟹ semantically_consistent(ast)"
                     .to_string(),
                 description: "Semantic validation implies semantic consistency".to_string(),
-                verified: true,
+                verified: false,
             },
             Condition {
                 id: "type_safety".to_string(),
                 formula: "∀ast:AST. semantically_consistent(ast) ⟹ type_safe(ast)".to_string(),
                 description: "Semantic consistency implies type safety".to_string(),
-                verified: true,
+                verified: false,
             },
         ];
 
@@ -261,7 +272,7 @@ impl SoundnessChecker {
             postconditions,
             invariants_preserved: vec!["type_consistency".to_string()],
             proof_method: ProofMethod::DenotationalSemantics,
-            verified: true,
+            verified: false,
         })
     }
 
@@ -271,7 +282,7 @@ impl SoundnessChecker {
             id: "semantically_consistent".to_string(),
             formula: "semantically_consistent(ast)".to_string(),
             description: "AST is semantically consistent".to_string(),
-            verified: true,
+            verified: false,
         }];
 
         let postconditions = vec![
@@ -279,13 +290,13 @@ impl SoundnessChecker {
                 id: "logical_validity".to_string(),
                 formula: "∀ast:AST. formal_verify(ast) = Valid ⟹ logically_valid(ast)".to_string(),
                 description: "Formal verification implies logical validity".to_string(),
-                verified: true,
+                verified: false,
             },
             Condition {
                 id: "satisfiability_preservation".to_string(),
                 formula: "∀ast:AST. logically_valid(ast) ⟹ satisfiable(ast)".to_string(),
                 description: "Logical validity implies satisfiability".to_string(),
-                verified: true,
+                verified: false,
             },
         ];
 
@@ -295,7 +306,7 @@ impl SoundnessChecker {
             postconditions,
             invariants_preserved: vec!["logical_consistency".to_string()],
             proof_method: ProofMethod::AutomatedProver("Z3".to_string()),
-            verified: true,
+            verified: false,
         })
     }
 
@@ -341,19 +352,6 @@ impl SoundnessChecker {
         ]
     }
 
-    /// Check that invariants are preserved across all phases
-    fn check_invariant_preservation(&self, invariants: &[Invariant]) -> AispResult<bool> {
-        // For now, assume invariants are preserved (would need formal verification)
-        // In a full implementation, this would:
-        // 1. Generate verification conditions for each invariant
-        // 2. Use automated theorem provers to verify preservation
-        // 3. Report any invariant violations
-
-        Ok(invariants
-            .iter()
-            .all(|inv| inv.preservation_proof.is_some()))
-    }
-
     /// Verify soundness proof against test cases
     pub fn verify_proof_with_tests(
         &self,
@@ -372,8 +370,9 @@ impl SoundnessChecker {
                 Err(_) => false,
             };
 
-            // Check validator result (would need actual validator integration)
-            let validator_accepts = true; // Placeholder - integrate with actual validator
+            let validator_accepts = crate::semantic::SemanticAnalyzer::new()
+                .analyze(doc)
+                .is_ok_and(|analysis| analysis.valid());
 
             if semantically_valid {
                 valid_documents += 1;
@@ -461,11 +460,15 @@ pub struct VerificationCondition {
 
 /// Trait for automated soundness checking
 pub trait SoundnessVerifier {
-    /// Verify a soundness proof
+    /// Verify a soundness proof. An error means it was not checked.
     fn verify_proof(&self, proof: &SoundnessProof) -> AispResult<bool>;
 
-    /// Check for counter-examples
-    fn find_counter_examples(&self, conditions: &[VerificationCondition]) -> Vec<CounterExample>;
+    /// Search for counter-examples. An error means no search was made, which is
+    /// not the same as finding none.
+    fn find_counter_examples(
+        &self,
+        conditions: &[VerificationCondition],
+    ) -> AispResult<Vec<CounterExample>>;
 
     /// Generate proof certificates
     fn generate_certificate(&self, proof: &SoundnessProof) -> AispResult<String>;
@@ -481,32 +484,39 @@ pub struct ReferenceSoundnessVerifier {
 }
 
 impl SoundnessVerifier for ReferenceSoundnessVerifier {
-    fn verify_proof(&self, proof: &SoundnessProof) -> AispResult<bool> {
-        // Placeholder implementation
-        // In practice, would:
-        // 1. Translate verification conditions to prover format
-        // 2. Invoke external theorem prover (Coq, Lean, etc.)
-        // 3. Parse and interpret proof results
-
-        Ok(proof.verified && proof.counter_examples.is_empty())
+    fn verify_proof(&self, _proof: &SoundnessProof) -> AispResult<bool> {
+        Err(AispError::validation_error(
+            "Soundness proof checking is not implemented",
+        ))
     }
 
-    fn find_counter_examples(&self, _conditions: &[VerificationCondition]) -> Vec<CounterExample> {
-        // Placeholder - would search for counter-examples systematically
-        vec![]
+    fn find_counter_examples(
+        &self,
+        _conditions: &[VerificationCondition],
+    ) -> AispResult<Vec<CounterExample>> {
+        Err(AispError::validation_error(
+            "Counter-example search is not implemented",
+        ))
     }
 
     fn generate_certificate(&self, proof: &SoundnessProof) -> AispResult<String> {
         Ok(format!(
             "Soundness Certificate\n\
-             Phases Verified: {}\n\
+             Phases Verified: {}/{}\n\
              Global Invariants: {}\n\
              Counter-examples: {}\n\
              Overall Status: {}",
+            proof.phases.iter().filter(|p| p.verified).count(),
             proof.phases.len(),
             proof.global_invariants.len(),
             proof.counter_examples.len(),
-            if proof.verified { "SOUND" } else { "UNSOUND" }
+            if !proof.counter_examples.is_empty() {
+                "UNSOUND"
+            } else if proof.verified {
+                "SOUND"
+            } else {
+                "UNVERIFIED"
+            }
         ))
     }
 }
@@ -523,7 +533,7 @@ mod tests {
         assert!(proof.is_ok());
         let proof = proof.unwrap();
         assert_eq!(proof.phases.len(), 4);
-        assert!(proof.verified);
+        assert!(!proof.verified, "no phase has been proved");
         assert!(proof.counter_examples.is_empty());
     }
 
@@ -533,13 +543,13 @@ mod tests {
 
         let syntactic_proof = checker.prove_syntactic_soundness().unwrap();
         assert_eq!(syntactic_proof.phase, "syntactic_validation");
-        assert!(syntactic_proof.verified);
+        assert!(!syntactic_proof.verified);
         assert!(!syntactic_proof.preconditions.is_empty());
         assert!(!syntactic_proof.postconditions.is_empty());
 
         let semantic_proof = checker.prove_semantic_soundness().unwrap();
         assert_eq!(semantic_proof.phase, "semantic_validation");
-        assert!(semantic_proof.verified);
+        assert!(!semantic_proof.verified);
     }
 
     #[test]
@@ -585,9 +595,9 @@ mod tests {
         let checker = SoundnessChecker::new();
         let proof = checker.generate_soundness_proof().unwrap();
 
-        let verification_result = verifier.verify_proof(&proof);
-        assert!(verification_result.is_ok());
-        assert!(verification_result.unwrap());
+        // Unimplemented checks must say so, not report success.
+        assert!(verifier.verify_proof(&proof).is_err());
+        assert!(verifier.find_counter_examples(&[]).is_err());
     }
 
     #[test]
@@ -605,6 +615,7 @@ mod tests {
 
         let cert_text = certificate.unwrap();
         assert!(cert_text.contains("Soundness Certificate"));
-        assert!(cert_text.contains("SOUND"));
+        assert!(cert_text.contains("Phases Verified: 0/4"));
+        assert!(cert_text.contains("Overall Status: UNVERIFIED"));
     }
 }

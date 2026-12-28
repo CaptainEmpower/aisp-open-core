@@ -1,3 +1,67 @@
+# Results: 2026-12-28
+
+**Verdict: the verifier passes the experiment.** The CLI and `FormalVerifier` both give
+all 18 lemmas their known verdicts, in agreement with `ground-truth.sh`. `⟦Γ⟧` rules now
+go to Z3 (`aisp-core/src/rule_verification`): the negation is asserted, `unsat` is
+proved, `sat` is refuted with a counterexample, and anything else is unknown. CI runs
+all three checks.
+
+This shows the right answer on 18 small lemmas over ℕ, sets and booleans. It says
+nothing about rules outside that fragment, which should come back `unknown`.
+
+Conditions: `aisp-cli` release build, Z3 4.8.12, Ubuntu 24.04, x86-64.
+
+## CLI (`./run.sh`)
+
+| lemma | expected | valid | formal status | proven/checked | verdict | partner verdict | agrees |
+|---|---|---|---|---|---|---|---|
+| C1-contradiction | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| C2-tautology | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| C3-uses-lambda | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| C4-needs-lambda | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| F1-charge-sound | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F2-exhausted-stays | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F3-fits-charged | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F4-run-stays-in-budget | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F5-join-commutes | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F6-trust-meet | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| F7-deny-beats-confirm | refuted | false | Refuted | 0/1 | refuted | proved | yes |
+| T1-charge-sound | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T2-exhausted-stays | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T3-fits-charged | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T4-run-stays-in-budget | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T5-join-commutes | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T6-trust-meet | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+| T7-deny-beats-confirm | proved | true | AllVerified | 1/1 | proved | refuted | yes |
+
+## Library (`driver/`)
+
+| lemma | expected | status | checked/ok/failed | verdict | partner verdict | agrees |
+|---|---|---|---|---|---|---|
+| C1-contradiction | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| C2-tautology | proved | Verified | 1/1/0 | proved | refuted | yes |
+| C3-uses-lambda | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| C4-needs-lambda | proved | Verified | 1/1/0 | proved | refuted | yes |
+| F1-charge-sound | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F2-exhausted-stays | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F3-fits-charged | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F4-run-stays-in-budget | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F5-join-commutes | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F6-trust-meet | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| F7-deny-beats-confirm | refuted | counterexample | 1/0/1 | refuted | proved | yes |
+| T1-charge-sound | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T2-exhausted-stays | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T3-fits-charged | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T4-run-stays-in-budget | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T5-join-commutes | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T6-trust-meet | proved | Verified | 1/1/0 | proved | refuted | yes |
+| T7-deny-beats-confirm | proved | Verified | 1/1/0 | proved | refuted | yes |
+
+---
+
+The rest of this file is the earlier, failing run, kept for the record. Its analysis
+describes the code as it was then.
+
 # Results: 2026-11-05, revised 2026-11-06
 
 **Verdict: the verifier fails the experiment.** It reports *verified* for every lemma,

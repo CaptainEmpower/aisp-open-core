@@ -12,6 +12,10 @@ use crate::error::{AispError, AispResult};
 /// SRP-focused parser for logical expression content
 pub struct LogicContentParser;
 
+/// Deepest operator nesting parsed into a tree. Each level is a stack frame here
+/// and in everything that later walks or drops the tree.
+const MAX_EXPRESSION_DEPTH: usize = 100;
+
 impl LogicContentParser {
     /// Parse logical rule from text
     pub fn parse_logical_rule(rule_text: &str) -> LogicalRule {
@@ -179,32 +183,42 @@ impl LogicContentParser {
         }
     }
 
-    /// Parse logical expression
+    /// Parse logical expression.
+    ///
+    /// Operators nested deeper than [`MAX_EXPRESSION_DEPTH`] are kept as
+    /// [`LogicalExpression::Raw`] text rather than parsed further.
     pub fn parse_logical_expression(text: &str) -> LogicalExpression {
+        Self::parse_expression(text, 0)
+    }
+
+    fn parse_expression(text: &str, depth: usize) -> LogicalExpression {
         let text = text.trim();
+        if depth >= MAX_EXPRESSION_DEPTH {
+            return LogicalExpression::Raw(text.to_string());
+        }
 
         // Check for binary operators (in order of precedence)
-        if let Some(expr) = Self::try_parse_binary_expression(text) {
+        if let Some(expr) = Self::try_parse_binary_expression(text, depth) {
             return expr;
         }
 
         // Check for unary operators
-        if let Some(expr) = Self::try_parse_unary_expression(text) {
+        if let Some(expr) = Self::try_parse_unary_expression(text, depth) {
             return expr;
         }
 
         // Check for temporal operators
-        if let Some(expr) = Self::try_parse_temporal_expression(text) {
+        if let Some(expr) = Self::try_parse_temporal_expression(text, depth) {
             return expr;
         }
 
         // Check for function application
-        if let Some(expr) = Self::try_parse_application(text) {
+        if let Some(expr) = Self::try_parse_application(text, depth) {
             return expr;
         }
 
         // Check for membership
-        if let Some(expr) = Self::try_parse_membership(text) {
+        if let Some(expr) = Self::try_parse_membership(text, depth) {
             return expr;
         }
 
@@ -216,7 +230,7 @@ impl LogicContentParser {
         // Check for parenthesized expressions
         if text.starts_with('(') && text.ends_with(')') {
             let inner = &text[1..text.len() - 1];
-            return Self::parse_logical_expression(inner);
+            return Self::parse_expression(inner, depth + 1);
         }
 
         // Default to variable or raw expression
@@ -228,7 +242,7 @@ impl LogicContentParser {
     }
 
     /// Try to parse binary expression
-    fn try_parse_binary_expression(text: &str) -> Option<LogicalExpression> {
+    fn try_parse_binary_expression(text: &str, depth: usize) -> Option<LogicalExpression> {
         // Order by precedence (lowest to highest)
         let operators = [
             ("⇔", BinaryOperator::Biconditional),
@@ -261,13 +275,15 @@ impl LogicContentParser {
             ("XOR", BinaryOperator::Xor),
         ];
 
-        for (op_str, op) in &operators {
-            if let Some(op_pos) = Self::find_main_operator(text, op_str) {
+        let symbols = operators.each_ref().map(|(symbol, _)| *symbol);
+        if let Some((index, op_pos)) = Self::find_main_operator(text, &symbols) {
+            let (op_str, op) = &operators[index];
+            {
                 let left_text = &text[..op_pos].trim();
                 let right_text = &text[op_pos + op_str.len()..].trim();
 
-                let left = Box::new(Self::parse_logical_expression(left_text));
-                let right = Box::new(Self::parse_logical_expression(right_text));
+                let left = Box::new(Self::parse_expression(left_text, depth + 1));
+                let right = Box::new(Self::parse_expression(right_text, depth + 1));
 
                 return Some(LogicalExpression::Binary {
                     op: op.clone(),
@@ -281,8 +297,8 @@ impl LogicContentParser {
     }
 
     /// Try to parse unary expression
-    fn try_parse_unary_expression(text: &str) -> Option<LogicalExpression> {
-        if text.starts_with('¬') || text.starts_with("NOT") {
+    fn try_parse_unary_expression(text: &str, depth: usize) -> Option<LogicalExpression> {
+        if text.starts_with('¬') || Self::word_at(text, 0, "NOT") {
             let operand_text = if text.starts_with('¬') {
                 // Skip the ¬ character properly using char boundaries
                 &text[text.char_indices().nth(1).map(|(i, _)| i).unwrap_or(1)..].trim()
@@ -290,21 +306,21 @@ impl LogicContentParser {
                 &text[3..].trim() // Skip "NOT"
             };
 
-            let operand = Box::new(Self::parse_logical_expression(operand_text));
+            let operand = Box::new(Self::parse_expression(operand_text, depth + 1));
             return Some(LogicalExpression::Unary {
                 op: UnaryOperator::Not,
                 operand,
             });
         }
 
-        if text.starts_with('𝒫') || text.starts_with("PowerSet") {
+        if text.starts_with('𝒫') || Self::word_at(text, 0, "PowerSet") {
             let operand_text = if text.starts_with('𝒫') {
-                &text[1..].trim()
+                &text['𝒫'.len_utf8()..].trim()
             } else {
                 &text[8..].trim() // Skip "PowerSet"
             };
 
-            let operand = Box::new(Self::parse_logical_expression(operand_text));
+            let operand = Box::new(Self::parse_expression(operand_text, depth + 1));
             return Some(LogicalExpression::Unary {
                 op: UnaryOperator::PowerSet,
                 operand,
@@ -315,7 +331,7 @@ impl LogicContentParser {
     }
 
     /// Try to parse temporal expression
-    fn try_parse_temporal_expression(text: &str) -> Option<LogicalExpression> {
+    fn try_parse_temporal_expression(text: &str, depth: usize) -> Option<LogicalExpression> {
         let temporal_ops = [
             ("□", TemporalOperator::Always),
             ("G", TemporalOperator::Always),
@@ -328,9 +344,9 @@ impl LogicContentParser {
         ];
 
         for (op_str, op) in &temporal_ops {
-            if text.starts_with(op_str) {
+            if Self::word_at(text, 0, op_str) {
                 let operand_text = &text[op_str.len()..].trim();
-                let operand = Box::new(Self::parse_logical_expression(operand_text));
+                let operand = Box::new(Self::parse_expression(operand_text, depth + 1));
 
                 return Some(LogicalExpression::Temporal {
                     op: op.clone(),
@@ -343,7 +359,7 @@ impl LogicContentParser {
     }
 
     /// Try to parse function application
-    fn try_parse_application(text: &str) -> Option<LogicalExpression> {
+    fn try_parse_application(text: &str, depth: usize) -> Option<LogicalExpression> {
         if let Some(paren_pos) = text.find('(') {
             if text.ends_with(')') {
                 let function_name = text[..paren_pos].trim();
@@ -353,7 +369,7 @@ impl LogicContentParser {
                     let arguments = if args_text.trim().is_empty() {
                         Vec::new()
                     } else {
-                        Self::parse_argument_list(args_text)
+                        Self::parse_argument_list(args_text, depth)
                     };
 
                     return Some(LogicalExpression::Application {
@@ -368,14 +384,14 @@ impl LogicContentParser {
     }
 
     /// Try to parse set membership
-    fn try_parse_membership(text: &str) -> Option<LogicalExpression> {
+    fn try_parse_membership(text: &str, depth: usize) -> Option<LogicalExpression> {
         if let Some(in_pos) = text.find(" ∈ ") {
             let element_text = &text[..in_pos].trim();
             // Skip " ∈ " properly - it's 5 bytes total (space + 3-byte ∈ + space)
             let set_text = &text[in_pos + 5..].trim();
 
-            let element = Box::new(Self::parse_logical_expression(element_text));
-            let set = Box::new(Self::parse_logical_expression(set_text));
+            let element = Box::new(Self::parse_expression(element_text, depth + 1));
+            let set = Box::new(Self::parse_expression(set_text, depth + 1));
 
             return Some(LogicalExpression::Membership { element, set });
         }
@@ -409,7 +425,7 @@ impl LogicContentParser {
     }
 
     /// Parse argument list for function application
-    fn parse_argument_list(args_text: &str) -> Vec<LogicalExpression> {
+    fn parse_argument_list(args_text: &str, depth: usize) -> Vec<LogicalExpression> {
         if args_text.trim().is_empty() {
             return Vec::new();
         }
@@ -417,40 +433,53 @@ impl LogicContentParser {
         // Simple comma splitting (doesn't handle nested parentheses properly)
         args_text
             .split(',')
-            .map(|arg| Self::parse_logical_expression(arg.trim()))
+            .map(|arg| Self::parse_expression(arg.trim(), depth + 1))
             .collect()
     }
 
-    /// Find main operator position (not inside parentheses)
-    /// Find the byte offset of `operator` at paren-depth 0, or `None`.
-    ///
-    /// Returns a **byte** index (not a char index) so callers can slice `text`
-    /// directly even when it contains multi-byte Unicode (operators like → ∧ ℕ).
-    fn find_main_operator(text: &str, operator: &str) -> Option<usize> {
+    /// Find the operator to split `text` on: of those occurring outside
+    /// parentheses, the one listed first in `operators`, at its first
+    /// occurrence. Returns its index in `operators` and its byte position.
+    fn find_main_operator(text: &str, operators: &[&str]) -> Option<(usize, usize)> {
         let mut paren_depth = 0;
-        let op_chars: Vec<char> = operator.chars().collect();
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut best: Option<(usize, usize)> = None;
 
-        for i in 0..chars.len() {
-            let (byte_idx, ch) = chars[i];
+        for (pos, ch) in text.char_indices() {
             match ch {
                 '(' => paren_depth += 1,
                 ')' => paren_depth -= 1,
-                _ => {
-                    if paren_depth == 0 && i + op_chars.len() <= chars.len() {
-                        let matches = chars[i..i + op_chars.len()]
-                            .iter()
-                            .map(|(_, c)| *c)
-                            .eq(op_chars.iter().copied());
-                        if matches {
-                            return Some(byte_idx);
+                _ if paren_depth == 0 && !ch.is_whitespace() => {
+                    // Only an operator listed before the best so far can win.
+                    let candidates = best.map_or(operators.len(), |(index, _)| index);
+                    if let Some(index) = operators[..candidates]
+                        .iter()
+                        .position(|op| Self::word_at(text, pos, op))
+                    {
+                        best = Some((index, pos));
+                        if index == 0 {
+                            break;
                         }
                     }
                 }
+                _ => {}
             }
         }
 
-        None
+        best
+    }
+
+    /// Whether `operator` occurs in `text` at `pos`. An operator spelled with
+    /// letters must stand alone: `OR` is not an operator in `ORDER`, nor is `G`
+    /// in `Good`.
+    fn word_at(text: &str, pos: usize, operator: &str) -> bool {
+        if !text[pos..].starts_with(operator) {
+            return false;
+        }
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        if !operator.starts_with(is_word) {
+            return true;
+        }
+        !text[..pos].ends_with(is_word) && !text[pos + operator.len()..].starts_with(is_word)
     }
 
     /// Check if string is valid identifier
@@ -637,5 +666,47 @@ mod tests {
             span: None,
         };
         assert!(LogicContentParser::validate_logical_rule(&invalid_rule).is_err());
+    }
+
+    #[test]
+    fn test_long_operator_chains_are_bounded() {
+        for unit in ["x → ", "¬", "□", "𝒫", "x ∈ "] {
+            let text = format!("{}x", unit.repeat(20_000));
+            // Returning at all is the point: this used to overflow the stack.
+            LogicContentParser::parse_logical_expression(&text);
+        }
+    }
+
+    #[test]
+    fn test_power_set_operand() {
+        assert!(matches!(
+            LogicContentParser::parse_logical_expression("𝒫A"),
+            LogicalExpression::Unary { op: UnaryOperator::PowerSet, operand }
+                if matches!(&*operand, LogicalExpression::Variable(v) if v == "A")
+        ));
+    }
+
+    #[test]
+    fn test_letter_operators_do_not_split_identifiers() {
+        for name in ["Good", "Result", "ORDER", "VENDOR", "NOTE", "HANDLER"] {
+            assert!(matches!(
+                LogicContentParser::parse_logical_expression(name),
+                LogicalExpression::Variable(v) if v == name
+            ));
+        }
+        assert!(matches!(
+            LogicContentParser::parse_logical_expression("p OR q"),
+            LogicalExpression::Binary {
+                op: BinaryOperator::Or,
+                ..
+            }
+        ));
+        assert!(matches!(
+            LogicContentParser::parse_logical_expression("G p"),
+            LogicalExpression::Temporal {
+                op: TemporalOperator::Always,
+                ..
+            }
+        ));
     }
 }

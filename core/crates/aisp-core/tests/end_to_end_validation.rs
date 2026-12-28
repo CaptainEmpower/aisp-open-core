@@ -219,6 +219,8 @@ fn test_validation_with_formal_verification() {
 
     let mut config = ValidationConfig::default();
     config.enable_formal_verification = true;
+    // `Valid` is undefined, so the rule cannot be proved; strict mode would reject it.
+    config.strict_formal_verification = false;
     config.strict_mode = true;
 
     let validator = AispValidator::with_config(config);

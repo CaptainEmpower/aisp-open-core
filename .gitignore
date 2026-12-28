@@ -3,7 +3,9 @@
 # ═══════════════════════════════════════════════════════════════
 target/
 **/*.rs.bk
+# The root Cargo.lock is committed: the CLI ships from it.
 Cargo.lock
+!/Cargo.lock
 *.pdb
 *.rlib
 

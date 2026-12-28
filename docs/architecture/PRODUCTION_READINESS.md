@@ -1,5 +1,10 @@
 # Production Readiness Assessment - AISP Core
 
+> **Retracted (2026-12).** This assessment was made while the verifier reported every rule as proved, false ones included (#33, #34). Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 **Status: APPROVED FOR PRODUCTION DEPLOYMENT** ✅  
 **Assessment Date**: 2026-01-28  
 **Final Metrics**: 744/765 tests passing (97.3% pass rate)

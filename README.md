@@ -1,6 +1,6 @@
 # AISP Parser & Verifier
 
-**A Rust implementation that parses [AISP](#reference) documents and formally verifies them — turning AISP's "proof-carrying" promise into machine-checkable proofs.**
+**A Rust implementation that parses [AISP](#reference) documents and checks their `⟦Γ⟧` rules with the Z3 SMT solver.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
@@ -8,8 +8,8 @@
 
 This project provides two things the AISP language did not have on its own:
 
-1. **A parser** — a complete, spec-driven parser that turns raw AISP source text into a typed Abstract Syntax Tree.
-2. **A verifier / proof engine** — a formal verification pipeline that discharges AISP's invariants, constraints, and proof obligations to the [Z3 SMT solver](https://github.com/Z3Prover/z3), producing machine-checkable results rather than self-asserted claims.
+1. **A parser** — a spec-driven parser that turns raw AISP source text into a typed Abstract Syntax Tree.
+2. **A verifier / proof engine** — a pipeline that sends each `⟦Γ⟧` rule to the [Z3 SMT solver](https://github.com/Z3Prover/z3) and reports it as proved, refuted with a counterexample, or undecided.
 
 Our work **builds on** the original AISP specification (see [Reference](#reference)) — the language design and notation are taken from there. Everything in this repository is the *tooling* around that language: the parser, the type checker, and the verifier/proof system.
 
@@ -38,17 +38,38 @@ The upstream project defines *what* AISP is. This repository implements *how* to
 
 ### The Verifier / Proof Engine
 
-On top of the parsed AST, the verifier translates AISP constraints into SMT formulas and discharges them with Z3. It is organized as a layered pipeline so you can stop at any depth:
+The verifier runs on the parsed AST, at one of these levels:
 
 | Level | What it checks |
 |-------|----------------|
 | **Syntax** | Well-formed structure and grammar |
 | **Semantic** | Type checking and semantic analysis of definitions and rules |
-| **Relational** | Constraint solving and conflict detection across rules |
-| **Temporal** | Temporal-logic properties and model checking |
-| **Formal** | Full formal verification: SMT discharge, theorem proving, invariant discovery, soundness/completeness analysis |
+| **Relational**, **Temporal** | Currently the same as Semantic; the relational and temporal scores are heuristics |
+| **Formal** | Semantic, plus a Z3 verdict on every `⟦Γ⟧` rule |
 
-Supporting components include an SMT formula converter and generator, a theorem prover and proof search, invariant discovery/exporters, satisfiability checking, and tri-vector signal validation — all producing concrete, checkable verdicts instead of asserted ones.
+#### The formal level
+
+Each rule is negated and given to Z3. `unsat` means **proved**, `sat` means
+**refuted** (with a counterexample), and anything else is **unknown**. A document
+is valid at this level only if it parsed completely, has at least one rule, and every
+rule was proved.
+
+The supported fragment is quantified linear and simple non-linear arithmetic over
+`ℕ ℤ ℝ`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in
+`⟦Λ⟧` or aliased in `⟦Σ⟧`. Rules using temporal operators, undefined predicates,
+division, record, enum or refinement types, or `if … then … else` are reported as
+unknown, never as proved. Subtraction on `ℕ` is integer subtraction (`2-3` is `-1`,
+not `0`), so check that this is the meaning you intend. Each rule has a time limit.
+
+[`evidence/camel-lemmas`](evidence/camel-lemmas/README.md) holds lemmas with known
+answers, and CI requires the right verdict on all of them.
+
+#### Not implemented
+
+The crate also contains modules that are placeholders or research code: theorem-prover
+proof search, soundness proofs, concurrency and protocol analysis, tri-vector
+validation and the reference validator. Do not rely on their results. The
+[roadmap](ROADMAP.md) tracks them (#10–#17).
 
 ---
 
@@ -93,8 +114,8 @@ cargo run -p aisp-cli -- check path/to/spec.aisp
 # Analyze structure and metrics (symbols, complexity)
 cargo run -p aisp-cli -- analyze path/to/spec.aisp --symbols --complexity
 
-# Format / prettify a document
-cargo run -p aisp-cli -- format path/to/spec.aisp --in-place
+# Prove or refute every ⟦Γ⟧ rule with Z3 (exit status 1 unless all are proved)
+cargo run -p aisp-cli -- -l formal path/to/spec.aisp
 
 # List the validation levels described above
 cargo run -p aisp-cli -- levels

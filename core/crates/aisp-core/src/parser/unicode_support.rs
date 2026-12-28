@@ -1069,11 +1069,13 @@ use regex;
 #[cfg(not(feature = "unicode-normalization"))]
 mod unicode_normalization {
     pub trait UnicodeNormalization {
-        fn nfd(s: &str) -> std::iter::Empty<char> {
+        fn nfd(self) -> std::iter::Empty<char>;
+    }
+    impl UnicodeNormalization for &str {
+        fn nfd(self) -> std::iter::Empty<char> {
             std::iter::empty()
         }
     }
-    impl UnicodeNormalization for str {}
 
     pub mod char {
         pub fn is_combining_mark(_ch: char) -> bool {

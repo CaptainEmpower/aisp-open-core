@@ -193,6 +193,8 @@ impl ParseError {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ParseErrorType {
     SyntaxError,
+    /// The `𝔸version.name@date` header is missing or malformed.
+    InvalidHeader,
     UnicodeError,
     StructuralError,
     SecurityViolation,
@@ -328,7 +330,10 @@ aisp_document = {
     EOI 
 }
 
-// Header with version, identifier, and date  
+// Entry point for error recovery: the header alone, after leading trivia.
+recovered_header = { SOI ~ header }
+
+// Header with version, identifier, and date
 header = { "𝔸" ~ version ~ "." ~ identifier ~ "@" ~ date }
 version = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_" | ".")+ }
@@ -390,6 +395,7 @@ evidence_entry = { evidence_symbol ~ "≜" ~ evidence_value ~ ";"? }
 
 // Enhanced expression types with Unicode mathematical symbols
 type_expression = {
+    power_type |
     set_type_expr |
     array_type |
     basic_type |
@@ -398,6 +404,8 @@ type_expression = {
 // Sized array types such as `Integer[10]`.
 array_type = { (basic_type | identifier) ~ "[" ~ number ~ "]" }
 set_type_expr = { "{" ~ set_element ~ ("," ~ set_element)* ~ "}" }
+// Power sets such as `𝒫(ℕ)`.
+power_type = { "𝒫" ~ "(" ~ quant_type ~ ")" }
 set_element = @{ (!("," | "}") ~ ANY)+ }
 basic_type = { "ℕ" | "ℝ" | "ℂ" | "ℚ" | "ℤ" | "𝕊" | "𝔹" | "Unit" | "Natural" | "Boolean" }
 
@@ -416,18 +424,21 @@ typed_param = { lambda_param ~ (":" ~ quant_type)? }
 lambda_param = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 
 // Enhanced logical expressions with Unicode operators
+// `quantified_expr` is reached only through `unary_expr`: a second route here
+// would make a failed parse exponential in the quantifier nesting.
 logical_expr = {
     if_expr |
-    quantified_expr |
-    implication_expr |
-    identifier
+    implication_expr
 }
 if_expr = { "if" ~ logical_expr ~ "then" ~ logical_expr ~ "else" ~ logical_expr }
 
+// `∀x:T→body`, `∀x:T.body`, or `∀a,b∈T,c∈U:body`.
 quantified_expr = {
-    quantifier ~ identifier ~ ":" ~ quant_type ~ ("→" | ".") ~ logical_expr
+    quantifier ~ identifier ~ ":" ~ quant_type ~ ("→" | ".") ~ logical_expr |
+    quantifier ~ binder ~ ("," ~ binder)* ~ ":" ~ logical_expr
 }
-quant_type = { set_type_expr | basic_type | simple_identifier }
+binder = { simple_identifier ~ ("," ~ simple_identifier)* ~ "∈" ~ quant_type }
+quant_type = { power_type | set_type_expr | basic_type | simple_identifier }
 simple_identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_")+ }
 quantifier = { "∀" | "∃" }
 
@@ -437,30 +448,37 @@ implication_expr = {
 implication_op = { "→" | "⇒" | "↔" | "⇔" | "∧" | "∨" }
 
 // Prefix temporal ( □ ◊ ○ ) and negation ( ¬ ) operators, stackable as e.g. □◊.
-unary_expr = { unary_op* ~ comparison_expr }
+unary_expr = { unary_op* ~ (quantified_expr | comparison_expr) }
 unary_op = { "□" | "◊" | "○" | "◯" | "¬" | "￢" }
 
 comparison_expr = {
-    additive_expr ~ (comparison_op ~ additive_expr)*
+    additive_expr ~ (comparison_op ~ unary_op* ~ additive_expr)*
 }
 comparison_op = {
-    "∈" | "≡" | "⊆" | "⊇" | "=" | "≠" | "<" | ">" | "≤" | "≥"
+    "∈" | "∉" | "≡" | "⊆" | "⊇" | "=" | "≠" | "<" | ">" | "≤" | "≥"
 }
 
 additive_expr = {
-    multiplicative_expr ~ (("+" | "-") ~ multiplicative_expr)*
+    multiplicative_expr ~ (("+" | "-" | "∪" | "∩") ~ multiplicative_expr)*
 }
 multiplicative_expr = {
     primary_expr ~ (("*" | "/" | "%") ~ primary_expr)*
 }
 primary_expr = {
     "(" ~ logical_expr ~ ")" |
+    power_type |
     set_type_expr |
+    symbol_constant |
     function_call |
     array_access |
-    identifier |
+    !keyword ~ identifier |
     number
 }
+// Not names, or an incomplete `if` would be re-read as several separate rules.
+keyword = @{ ("if" | "then" | "else") ~ !name_char }
+name_char = _{ ASCII_ALPHANUMERIC | "-" | "_" | "." }
+
+symbol_constant = { "∅" | "⊤" | "⊥" | "ℕ" | "ℤ" | "ℝ" | "𝔹" }
 
 // Array indexing such as `a[i]`.
 array_access = { identifier ~ "[" ~ logical_expr ~ "]" }
@@ -559,7 +577,12 @@ impl RobustAispParser {
         // Attempt primary parsing
         match AispParser::parse(Rule::aisp_document, input) {
             Ok(pairs) => match self.build_ast_from_pairs(pairs, input) {
-                Ok(document) => ParseResult::success(document),
+                Ok((document, errors, warnings)) => ParseResult {
+                    partial_success: !errors.is_empty(),
+                    errors,
+                    warnings,
+                    ..ParseResult::success(document)
+                },
                 Err(ast_error) => {
                     if self.config.enable_error_recovery {
                         self.attempt_error_recovery(input, ast_error)
@@ -578,8 +601,18 @@ impl RobustAispParser {
         }
     }
 
-    /// Build AST from successfully parsed Pest pairs
-    fn build_ast_from_pairs(&self, pairs: Pairs<Rule>, _input: &str) -> AispResult<AispDocument> {
+    /// Build AST from successfully parsed Pest pairs.
+    ///
+    /// A block that cannot be represented in the AST is never dropped silently:
+    /// a malformed one is an error, an `⟦Χ⟧` block (which has no AST form) a
+    /// warning.
+    fn build_ast_from_pairs(
+        &self,
+        pairs: Pairs<Rule>,
+        _input: &str,
+    ) -> AispResult<(AispDocument, Vec<ParseError>, Vec<ParseWarning>)> {
+        let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         let mut document = AispDocument {
             header: DocumentHeader {
                 version: String::new(),
@@ -607,8 +640,29 @@ impl RobustAispParser {
                         }
                         Rule::aisp_blocks => {
                             for block_pair in inner_pair.into_inner() {
-                                if let Ok(block) = self.parse_block(block_pair) {
-                                    document.blocks.push(block);
+                                let (line, column) = block_pair.as_span().start_pos().line_col();
+                                let is_chi = block_pair
+                                    .clone()
+                                    .into_inner()
+                                    .any(|p| p.as_rule() == Rule::chi_block);
+                                if is_chi {
+                                    warnings.push(ParseWarning::new(
+                                        WarningType::AmbiguousConstruct,
+                                        line,
+                                        column,
+                                        "⟦Χ:Errors⟧ block is parsed but not analysed".to_string(),
+                                        "Do not rely on checks of this block".to_string(),
+                                    ));
+                                    continue;
+                                }
+                                match self.parse_block(block_pair) {
+                                    Ok(block) => document.blocks.push(block),
+                                    Err(e) => errors.push(ParseError::new(
+                                        ParseErrorType::StructuralError,
+                                        line,
+                                        column,
+                                        e.to_string(),
+                                    )),
                                 }
                             }
                         }
@@ -618,7 +672,7 @@ impl RobustAispParser {
             }
         }
 
-        Ok(document)
+        Ok((document, errors, warnings))
     }
 
     /// Parse document header
@@ -884,13 +938,30 @@ impl RobustAispParser {
         input: &str,
         original_error: pest::error::Error<Rule>,
     ) -> ParseResult {
+        let mut errors = vec![self.convert_pest_error_to_parse_error(original_error)];
+        // Keep the real header if there is one. The placeholder only gives the
+        // recovered blocks a home: the error below stops it passing for real.
+        let header = AispParser::parse(Rule::recovered_header, input)
+            .ok()
+            .and_then(|mut pairs| pairs.next())
+            .and_then(|pair| pair.into_inner().next())
+            .and_then(|pair| self.parse_header(pair).ok());
+        if header.is_none() {
+            errors.push(ParseError::new(
+                ParseErrorType::InvalidHeader,
+                1,
+                1,
+                "Missing or malformed document header (expected 𝔸version.name@YYYY-MM-DD)"
+                    .to_string(),
+            ));
+        }
         let mut document = AispDocument {
-            header: DocumentHeader {
+            header: header.unwrap_or_else(|| DocumentHeader {
                 version: "5.1".to_string(),
                 name: "recovered".to_string(),
                 date: "2026-02-01".to_string(),
                 metadata: None,
-            },
+            }),
             metadata: DocumentMetadata {
                 domain: None,
                 protocol: None,
@@ -898,7 +969,6 @@ impl RobustAispParser {
             blocks: Vec::new(),
             span: None,
         };
-        let mut errors = vec![self.convert_pest_error_to_parse_error(original_error)];
         let mut warnings = vec![];
         let mut security_issues = vec![];
 
@@ -1099,16 +1169,16 @@ impl RobustAispParser {
     }
 
     fn calculate_nesting_depth(&self, input: &str) -> usize {
-        let mut depth = 0i32;
+        let mut depth = 0usize;
         let mut max_depth = 0usize;
 
         for ch in input.chars() {
             match ch {
-                '{' | '⟨' | '(' => {
+                '{' | '⟨' | '(' | '[' => {
                     depth += 1;
-                    max_depth = max_depth.max(depth as usize);
+                    max_depth = max_depth.max(depth);
                 }
-                '}' | '⟩' | ')' => {
+                '}' | '⟩' | ')' | ']' => {
                     depth = depth.saturating_sub(1);
                 }
                 _ => {}
@@ -1119,10 +1189,17 @@ impl RobustAispParser {
     }
 
     fn has_unicode_normalization_issues(&self, input: &str) -> bool {
-        // Check for mixed normalization forms
-        input.contains('\u{200D}') || // Zero Width Joiner
-        input.contains('\u{200C}') || // Zero Width Non-Joiner  
-        input.contains('\u{FEFF}') // Byte Order Mark
+        // Characters that are invisible or reorder the text around them, so that
+        // what a reader sees is not what is parsed. None has a use in AISP.
+        input.chars().any(|c| {
+            matches!(c,
+                '\u{200B}'..='\u{200F}' // zero-width characters, directional marks
+                | '\u{202A}'..='\u{202E}' // bidirectional embeddings and overrides
+                | '\u{2060}'..='\u{2064}' // invisible operators
+                | '\u{2066}'..='\u{2069}' // bidirectional isolates
+                | '\u{FEFF}' // byte order mark
+            ) || (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        })
     }
 
     fn validate_recovered_content(
@@ -1351,6 +1428,7 @@ impl fmt::Display for ParseErrorType {
             ParseErrorType::StructuralError => write!(f, "Structural Error"),
             ParseErrorType::SecurityViolation => write!(f, "Security Violation"),
             ParseErrorType::RecoveryFailure => write!(f, "Recovery Failure"),
+            ParseErrorType::InvalidHeader => write!(f, "Invalid Header"),
         }
     }
 }
