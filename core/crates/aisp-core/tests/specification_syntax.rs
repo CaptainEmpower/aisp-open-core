@@ -46,14 +46,23 @@ fn the_reference_parses() {
 
 #[test]
 fn the_example_documents_are_valid() {
-    for name in [
-        "docs/examples/reference-formal.aisp",
-        "docs/examples/comprehensive-reference.aisp",
-        "tests/fixtures/valid/reference_formal_test.aisp",
-    ] {
-        let source = repository_file(name);
-        let result = AispValidator::new().validate(&source);
-        assert!(result.valid, "{name}: {:?}", result.parse_errors);
+    let mut names = vec![
+        "docs/examples/reference-formal.aisp".to_string(),
+        "docs/examples/comprehensive-reference.aisp".to_string(),
+    ];
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/valid");
+    for entry in std::fs::read_dir(fixtures).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        names.push(format!("tests/fixtures/valid/{name}"));
+    }
+    assert!(names.len() > 2);
+    for name in names {
+        let result = AispValidator::new().validate(&repository_file(&name));
+        assert!(
+            result.valid,
+            "{name}: {:?} {:?}",
+            result.error, result.parse_errors
+        );
     }
 }
 
