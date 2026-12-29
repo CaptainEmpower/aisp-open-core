@@ -253,6 +253,14 @@ fn a_type_and_a_function_cannot_share_a_name() {
 }
 
 #[test]
+fn a_function_with_the_name_of_a_type_hides_it() {
+    for function in ["Natural≜Integer", "Natural≜λx.x"] {
+        let report = report(&[], &[function], &["∀x∈Natural:x≥0"]);
+        unknown(report.rules[0].outcome.clone(), "defined in ⟦Λ⟧");
+    }
+}
+
+#[test]
 fn defined_names_are_found_in_every_form() {
     for (definition, names) in [
         ("f≜λx.x", vec!["f"]),

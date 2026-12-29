@@ -96,9 +96,9 @@ pub fn verify_rules(
 ) -> RuleVerificationReport {
     let start = Instant::now();
     let defs = definitions(document);
-    // They are read as constants, so another meaning cannot be honoured.
+    // Their meaning is built in, so another cannot be honoured.
     let mut defined = defs.types.keys().chain(defs.functions.keys());
-    let redefined = defined.find(|n| syntax::is_built_in(n));
+    let redefined = defined.find(|n| syntax::is_built_in(n) && is_used(document, n));
     let rules = rule_texts(document)
         .into_iter()
         .map(|rule| {
@@ -228,6 +228,23 @@ fn rule_texts(document: &CanonicalAispDocument) -> Vec<&str> {
     texts
 }
 
+/// Whether a rule, or a definition it may depend on, contains `symbol`.
+fn is_used(document: &CanonicalAispDocument, symbol: &str) -> bool {
+    let holds = |texts: &[String]| texts.iter().any(|t| t.contains(symbol));
+    rule_texts(document).iter().any(|t| t.contains(symbol))
+        || document.blocks.iter().any(|block| match block {
+            CanonicalAispBlock::Types(types) => holds(&types.raw_definitions),
+            CanonicalAispBlock::Functions(functions) => {
+                holds(&functions.raw_functions)
+                    || functions
+                        .functions
+                        .iter()
+                        .any(|f| f.raw_text.contains(symbol))
+            }
+            _ => false,
+        })
+}
+
 fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
     let mut defs = encode::Definitions::default();
     // Names defined where the rules do not look. Of ⟦Χ⟧, which is not part of
@@ -266,10 +283,17 @@ fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
         }
     }
     for (name, function) in &mut defs.functions {
-        if let Some(ty) = defs.types.get_mut(name) {
-            let reason = "defined more than once".to_string();
-            *ty = Err(reason.clone());
-            *function = Err(reason);
+        let reason = match defs.types.contains_key(name) {
+            true => "defined more than once",
+            // It may still have the name of a built-in type.
+            false => "defined in ⟦Λ⟧, not in ⟦Σ⟧",
+        };
+        if defs
+            .types
+            .insert(name.clone(), Err(reason.to_string()))
+            .is_some()
+        {
+            *function = Err(reason.to_string());
         }
     }
     for name in elsewhere.into_iter().flat_map(|s| syntax::defined_names(s)) {

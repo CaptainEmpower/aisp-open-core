@@ -147,6 +147,13 @@ struct Token {
     partner: Option<usize>,
 }
 
+fn is_arithmetic(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "+" | "-" | "−" | "*" | "×" | "·" | "/" | "^" | "%" | "∪" | "∩" | "→" | "λ"
+    )
+}
+
 fn is_name_char(c: char) -> bool {
     c == '_'
         || c.is_ascii_alphanumeric()
@@ -568,10 +575,11 @@ impl<'a> Reader<'a> {
         let tokens = &self.tokens[first..self.next];
         let mut depth = 0;
         let mut annotated = false;
+        let takes_parameters = tokens[0].kind == Kind::Name;
         for (i, token) in tokens.iter().enumerate() {
             let text = self.text(token);
             if depth == 0 && matches!(text, "≜" | "≔") {
-                return i > 0 && !self.asserts(&tokens[i..]);
+                return i > 0 && !self.states_more(&tokens[i + 1..]);
             }
             let part_of_name = match token.kind {
                 Kind::Open(_) => {
@@ -590,6 +598,11 @@ impl<'a> Reader<'a> {
                 }
                 _ if text == "." => true,
                 _ if annotated && matches!(text, "→" | "×") => true,
+                // Parameters, as in `f(n+1)≜…`, but nothing that can be false.
+                _ if (annotated || depth > 0) && takes_parameters && is_arithmetic(text) => true,
+                _ if depth > 0 && takes_parameters && text == "∈" => {
+                    tokens[i - 1].kind == Kind::Name
+                }
                 // Only a symbol that is itself defined may be an operator.
                 kind => {
                     let next = tokens.get(i + 1).map(|t| self.text(t));
@@ -603,8 +616,9 @@ impl<'a> Reader<'a> {
         false
     }
 
-    /// Whether `⊢` or its like occurs outside brackets.
-    fn asserts(&self, tokens: &[Token]) -> bool {
+    /// Whether a value goes on with a judgement or another definition, as in
+    /// `a≜b ⊢c` and `a≜λx.x,b≜c`, instead of holding it in brackets.
+    fn states_more(&self, tokens: &[Token]) -> bool {
         let mut depth = 0;
         tokens.iter().any(|t| {
             match t.kind {
@@ -612,7 +626,7 @@ impl<'a> Reader<'a> {
                 Kind::Close(_) => depth -= 1,
                 _ => {}
             }
-            depth == 0 && self.text(t).starts_with(['⊢', '⊨', '⊬', '⊭'])
+            depth == 0 && self.text(t).starts_with(['⊢', '⊨', '⊬', '⊭', '≜', '≔'])
         })
     }
 
@@ -1231,6 +1245,15 @@ mod tests {
             ("a≜b ⊢c", true),
             ("⊢P", true),
             ("⊢FALSE", true),
+            ("a≜b≜c", true),
+            ("a≜λx.x,b≜c", true),
+            ("a≜⟨b≜c,d≜e⟩", false),
+            ("f(n+1)≜1", false),
+            ("x[-1]≜1", false),
+            ("f(x∈ℕ)≜x", false),
+            ("S:𝒫(ℕ∪ℤ)≜1", false),
+            ("f(0∈∅)≜⊤", true),
+            ("(a∈b)≜⊤", true),
             ("(0≡1)≜⊤", true),
             ("x[0≡1]≜⊤", true),
             ("(a≜b)", true),
