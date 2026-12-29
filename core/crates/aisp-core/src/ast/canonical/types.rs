@@ -62,9 +62,32 @@ pub enum TypeExpression {
         params: Vec<TypeExpression>,
         return_type: Box<TypeExpression>,
     },
-    // Legacy compatibility variants
+    /// The values of `{a,b}`
     Enumeration(Vec<String>),
+    /// `(A,B)` or `⟨A,B⟩`
     Tuple(Vec<TypeExpression>),
+    /// The fields of `⟨id:ℕ,role:𝕊⟩`, in order
+    Record(Vec<(String, TypeExpression)>),
+    /// `A⊕B`
+    DirectSum(Vec<TypeExpression>),
+    /// `{x:T|condition}`
+    Refinement {
+        variable: String,
+        base: Box<TypeExpression>,
+        condition: Box<LogicalExpression>,
+    },
+    /// A number defined among the types, such as `d_H≜768`
+    Constant(f64),
+    /// `T[10]`
+    Array {
+        element: Box<TypeExpression>,
+        size: usize,
+    },
+    /// `Option⟨T⟩`; `[T]` is a `List`
+    Generic {
+        name: String,
+        arguments: Vec<TypeExpression>,
+    },
 }
 
 /// Basic type enumeration
@@ -72,14 +95,16 @@ pub enum TypeExpression {
 pub enum BasicType {
     Natural,
     Integer,
+    Rational,
     Real,
+    Complex,
     Boolean,
     String,
     Symbol,
+    /// `ℝ⁷⁶⁸`
     VectorSpace(usize),
+    /// `ℝⁿ`
     RealVector,
-    DirectSum,
-    MathematicalStructure(String),
     Custom(String),
 }
 
@@ -129,10 +154,46 @@ pub enum LogicalExpression {
         op: UnaryOperator,
         operand: Box<LogicalExpression>,
     },
-    /// Function application
+    /// `f(x,y)`, where `f` may itself be an expression, as in `m(f)(x)`
     Application {
-        function: String,
+        function: Box<LogicalExpression>,
         arguments: Vec<LogicalExpression>,
+    },
+    /// `∀x∈T:body` inside an expression, or below the first quantifier of a rule
+    Quantified {
+        quantifier: Quantifier,
+        body: Box<LogicalExpression>,
+    },
+    /// `λx.body`
+    Lambda(Box<LambdaExpression>),
+    /// `if condition then a else b`
+    Conditional {
+        condition: Box<LogicalExpression>,
+        then: Box<LogicalExpression>,
+        otherwise: Box<LogicalExpression>,
+    },
+    /// The conditions and values of `case[a→x,b→y]`
+    Case(Vec<(LogicalExpression, LogicalExpression)>),
+    /// `record.field`
+    Field {
+        record: Box<LogicalExpression>,
+        field: String,
+    },
+    /// `a[i]` or `m[i,j]`
+    Index {
+        collection: Box<LogicalExpression>,
+        indexes: Vec<LogicalExpression>,
+    },
+    /// `(a,b)` or `⟨a,b⟩`
+    Tuple(Vec<LogicalExpression>),
+    /// `[a,b]`
+    List(Vec<LogicalExpression>),
+    /// `{a,b}`, or `∅`
+    Set(Vec<LogicalExpression>),
+    /// `{x∈S|condition}`
+    Comprehension {
+        element: Box<LogicalExpression>,
+        condition: Box<LogicalExpression>,
     },
     /// Set membership
     Membership {
@@ -144,7 +205,7 @@ pub enum LogicalExpression {
         op: TemporalOperator,
         operand: Box<LogicalExpression>,
     },
-    /// Raw text (for fallback parsing)
+    /// The text of notation that is checked for form only
     Raw(String),
 }
 
@@ -173,8 +234,8 @@ pub enum BinaryOperator {
     And,
     /// Disjunction (∨)
     Or,
-    /// Exclusive or (⊕)
-    Xor,
+    /// Direct sum (⊕)
+    DirectSum,
     /// Equality (=)
     Equals,
     /// Inequality (≠)
@@ -191,6 +252,22 @@ pub enum BinaryOperator {
     Union,
     /// Set intersection (∩)
     Intersection,
+    /// Subset (⊆). `a⊇b` is read as `b⊆a`.
+    Subset,
+    /// Addition (+)
+    Add,
+    /// Subtraction (-)
+    Subtract,
+    /// Multiplication (×, ·, *)
+    Multiply,
+    /// Division (/, ÷)
+    Divide,
+    /// Remainder (%)
+    Modulo,
+    /// Power (^, or a superscript)
+    Power,
+    /// Composition (∘)
+    Compose,
 }
 
 /// Unary logical operators
@@ -200,6 +277,12 @@ pub enum UnaryOperator {
     Not,
     /// Power set (𝒫)
     PowerSet,
+    /// Arithmetic negation (-)
+    Negate,
+    /// Size or absolute value (|x|)
+    Size,
+    /// Norm (‖x‖)
+    Norm,
 }
 
 /// Temporal operators for temporal logic
@@ -234,12 +317,14 @@ pub enum QuantifierKind {
     Universal,
     /// Existential quantifier (∃)
     Existential,
+    /// Unique existential quantifier (∃!)
+    UniqueExistential,
 }
 
 /// Lambda expression
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LambdaExpression {
-    pub parameters: Vec<String>,
+    pub parameters: Vec<Parameter>,
     pub body: LogicalExpression,
     pub span: Option<Span>,
 }
@@ -394,7 +479,11 @@ impl BasicType {
     pub fn is_numeric(&self) -> bool {
         matches!(
             self,
-            BasicType::Natural | BasicType::Integer | BasicType::Real
+            BasicType::Natural
+                | BasicType::Integer
+                | BasicType::Rational
+                | BasicType::Real
+                | BasicType::Complex
         )
     }
 
@@ -408,14 +497,14 @@ impl BasicType {
         match self {
             BasicType::Natural => "Natural",
             BasicType::Integer => "Integer",
+            BasicType::Rational => "Rational",
             BasicType::Real => "Real",
+            BasicType::Complex => "Complex",
             BasicType::Boolean => "Boolean",
             BasicType::String => "String",
             BasicType::Symbol => "Symbol",
             BasicType::VectorSpace(_) => "VectorSpace",
             BasicType::RealVector => "RealVector",
-            BasicType::DirectSum => "DirectSum",
-            BasicType::MathematicalStructure(_) => "MathematicalStructure",
             BasicType::Custom(name) => name,
         }
     }

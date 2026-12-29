@@ -78,26 +78,12 @@ impl CanonicalAispDocument {
         self.blocks.iter().find_map(block_type)
     }
 
-    /// Parse structured data from raw strings (called after construction)
+    /// Fill in the structured data of every block from its raw statements, in
+    /// place of what is there. [`parse`](crate::parser::parse) has already done
+    /// so; this is for a document built or changed by hand.
     pub fn parse_structured_data(&mut self) {
         for block in &mut self.blocks {
-            match block {
-                CanonicalAispBlock::Meta(meta) => {
-                    meta.parse_entries();
-                }
-                CanonicalAispBlock::Types(types) => {
-                    types.parse_definitions();
-                }
-                CanonicalAispBlock::Rules(rules) => {
-                    rules.parse_rules();
-                }
-                CanonicalAispBlock::Functions(functions) => {
-                    functions.parse_functions();
-                }
-                CanonicalAispBlock::Evidence(evidence) => {
-                    evidence.parse_evidence();
-                }
-            }
+            crate::parser::robust_parser::model_statements(block);
         }
     }
 

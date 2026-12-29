@@ -43,8 +43,6 @@ minimal = ["std", "serde"]
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 z3 = { version = "0.25.1", optional = true }
-pest = "2.7"
-pest_derive = "2.7"
 regex = { version = "1.10", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
 

@@ -253,11 +253,7 @@ impl AispValidator {
         }
 
         let document = match parse_result.document {
-            Some(robust_doc) => {
-                let mut canonical = robust_doc.into_canonical();
-                canonical.parse_structured_data(); // Convert raw strings to structured data
-                canonical
-            }
+            Some(document) => document.into_canonical(),
             None => {
                 let error_message = if !parse_result.errors.is_empty() {
                     parse_result.errors[0].message.clone()

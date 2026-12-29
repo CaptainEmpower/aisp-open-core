@@ -5,6 +5,7 @@
 
 use crate::ast::canonical::{LogicalExpression, MetaValue};
 use crate::error::{AispError, AispResult};
+use crate::parser::model;
 use std::collections::HashMap;
 
 /// SRP-focused parser for meta block content
@@ -43,7 +44,9 @@ impl MetaContentParser {
 
         // Check for logical expressions (contains logical operators)
         if Self::contains_logical_operators(value_text) {
-            return MetaValue::Constraint(Self::parse_simple_logical_expression(value_text));
+            let constraint = model::expression(value_text)
+                .unwrap_or_else(|| LogicalExpression::Raw(value_text.to_string()));
+            return MetaValue::Constraint(constraint);
         }
 
         // Check for list format [item1, item2, ...]
@@ -84,15 +87,6 @@ impl MetaContentParser {
             || text.contains('∨')
             || text.contains('¬')
             || text.contains("=>")
-            || text.contains("AND")
-            || text.contains("OR")
-    }
-
-    /// Parse simple logical expression (basic implementation)
-    fn parse_simple_logical_expression(text: &str) -> LogicalExpression {
-        // For now, treat complex logical expressions as raw text (tracked in #14)
-        // This can be enhanced with proper logical expression parsing
-        LogicalExpression::Raw(text.to_string())
     }
 
     /// Validate meta key format

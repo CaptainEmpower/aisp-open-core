@@ -118,7 +118,7 @@ fn an_unreadable_statement_does_not_hide_its_neighbours() {
 
 #[test]
 fn notation_that_is_not_modelled_is_kept_and_reported() {
-    let source = VALID.replace("T≜ℕ", "T≜ℕ\n  User≜⟨id:ℕ,role:𝕊⟩");
+    let source = VALID.replace("T≜ℕ", "T≜ℕ\n  Share≜ℝ[0,1]");
     let result = RobustAispParser::new().parse(&source);
     assert!(result.errors.is_empty(), "{result}");
     assert_eq!(result.warnings.len(), 1);
@@ -126,7 +126,7 @@ fn notation_that_is_not_modelled_is_kept_and_reported() {
     let document = result.document.unwrap();
     assert!(document.get_types_blocks()[0]
         .definitions
-        .contains_key("User"));
+        .contains_key("Share"));
 }
 
 #[test]
@@ -188,13 +188,22 @@ fn unchecked_claims_are_not_formally_verified() {
     let result = validator.validate(VALID);
     assert!(result.valid, "{:?}", result.error);
 
+    // Definitions that are understood claim nothing.
+    let types = "T≜ℕ\n  User≜⟨id:ℕ,tags:𝒫(𝕊)⟩\n  Small≜{x:ℕ|x<9}\n  Map≜(ℕ,ℂ)→ℚ";
+    let defined = VALID.replace("T≜ℕ", types);
+    assert!(validator.validate(&defined).valid);
+    // The prover does not know them, so a rule about them stays unproved.
+    let used = defined.replace("∀x∈T:x≥0", "∀x∈Small:x<9");
+    assert!(is_valid(&used));
+    assert!(!validator.validate(&used).valid);
+
     // Nor in any other block, nor before the first
     let claim = "∀x∈ℕ:x<x";
     for (from, to) in [
         ("⟦Ω:Meta⟧", format!("⊢{claim}\n⟦Ω:Meta⟧")),
         ("a≜\"b\"", format!("a≜\"b\"\n  {claim}")),
         ("T≜ℕ", format!("T≜ℕ\n  {claim}")),
-        ("T≜ℕ", "T≜ℕ\n  User≜⟨id:ℕ⟩".to_string()),
+        ("T≜ℕ", "T≜ℕ\n  Share≜ℝ[0,1]".to_string()),
         ("f≜λx.x", format!("f≜λx.x\n  {claim}")),
         ("a≜\"b\"", format!("a≜b ⟦Γ:B⟧{{{claim}}}")),
         (

@@ -6,7 +6,8 @@
 > verified, see [Formal level](../../../README.md#the-formal-level) and the
 > known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../../evidence/camel-lemmas/RESULTS.md).
 > ADRs 013–020, 023, 024, 029 and 031 describe modules that were removed in 0.2.0.
-> Kept for the record only.
+> ADR-022's pest grammar was replaced in 0.2.0 by the hand-written reader in
+> `parser/notation.rs` and `parser/model.rs`. Kept for the record only.
 
 This directory contains Architecture Decision Records for the AISP Pure Rust implementation.
 

@@ -1,12 +1,12 @@
 //! Reader for the full AISP 5.1 notation.
 //!
-//! The pest grammar in `robust_parser` models the part of AISP that can be
-//! analysed. This reader covers the rest of the specification
+//! `model` gives a structure to the part of AISP that has one reading. This
+//! reader covers the rest of the specification
 //! (`docs/user-guides/AI_GUIDE.md`: the Σ_512 glossary, `⟦Σ:Grammar⟧` and the
 //! notation used throughout) without giving it a meaning. It splits a document
 //! into blocks and statements and checks that each statement is well-formed:
 //! known symbols, balanced brackets, and operators standing between operands.
-//! So it separates notation the grammar does not model from text that is not
+//! So it separates notation that is not modelled from text that is not
 //! AISP, and locates the latter exactly.
 //!
 //! The specification applies functions by juxtaposition (`f x`, `cod f`) but does
@@ -107,7 +107,7 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// Number or string.
     Literal,
     Name,
@@ -138,9 +138,9 @@ enum Kind {
 }
 
 #[derive(Debug, Clone)]
-struct Token {
-    kind: Kind,
-    span: Range<usize>,
+pub(super) struct Token {
+    pub kind: Kind,
+    pub span: Range<usize>,
     /// First token on its line.
     starts_line: bool,
     /// For a bracket, the index of the one it pairs with.
@@ -302,7 +302,7 @@ fn closing(open: char) -> char {
     }
 }
 
-fn tokenize(source: &str, start: usize) -> Vec<Token> {
+pub(super) fn tokenize(source: &str, start: usize) -> Vec<Token> {
     let mut tokens: Vec<Token> = Vec::new();
     let mut at = start;
     let mut starts_line = true;

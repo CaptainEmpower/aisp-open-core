@@ -80,6 +80,7 @@ pub(super) struct Definitions {
 pub(super) struct Query {
     pub smt: String,
     /// Number of `assert` commands in `smt`.
+    #[cfg_attr(not(feature = "z3-verification"), allow(dead_code))]
     pub assertions: usize,
 }
 

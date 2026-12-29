@@ -29,7 +29,7 @@ The upstream project defines *what* AISP is. This repository implements *how* to
 
 ### The Parser
 
-`aisp-core` contains a from-scratch, spec-driven parser (`core/crates/aisp-core/src/parser`, with a [pest](https://pest.rs/) grammar) that:
+`aisp-core` contains a from-scratch, spec-driven parser (`core/crates/aisp-core/src/parser`) that:
 
 - Tokenizes and parses the full AISP block structure (`⟦Ω⟧`, `⟦Σ⟧`, `⟦Γ⟧`, `⟦Λ⟧`, `⟦Χ⟧`, `⟦Ε⟧`).
 - Builds a typed Abstract Syntax Tree (`ast/`) preserving definitions, rules, function signatures, and evidence blocks.
@@ -52,10 +52,13 @@ unread part was never checked. Each error is reported at its line and column, an
 regardless.
 
 The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md).
-Only part of the notation is also *modelled*. Statements outside that
-part, such as tuple types or `⊕` rules, are checked for form only, and blocks such as
-`⟦Θ⟧` and `⟦ℭ⟧` are read but what they state is not checked. A warning says so in both
-cases, and neither ever counts as formally verified.
+Statements with one clear reading are also *modelled*, as a tree with the
+precedence the specification gives: rules, function bodies, and record, tuple,
+function, union, set and refinement types. The rest is checked for form only, such
+as `a<b<c`, `ℝ[0,1]`, `ℝ⁷⁶⁸:semantic` or `let … in …`. Blocks such as `⟦Θ⟧` and `⟦ℭ⟧`
+are read, but what they state is not checked. A warning says so in both cases, and a
+document that relies on them never counts as formally verified. A definition being
+modelled does not mean that the prover knows it: see the fragment below.
 
 #### The formal level
 

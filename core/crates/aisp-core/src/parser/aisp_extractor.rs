@@ -100,10 +100,16 @@ impl AispCodeBlockExtractor {
         let blocks = self.extract_aisp_blocks(content)?;
         let cleaned_markdown = self.remove_aisp_blocks(content);
 
+        let warnings = blocks
+            .iter()
+            .filter(|b| b.content.trim().is_empty())
+            .map(|b| format!("Empty AISP block at line {}", b.start_line))
+            .collect();
+
         let context = ExtractionContext {
             source_format: "markdown".to_string(),
             block_count: blocks.len(),
-            warnings: Vec::new(), // TODO: Collect warnings during extraction
+            warnings,
             cleaned_markdown: Some(cleaned_markdown),
         };
 

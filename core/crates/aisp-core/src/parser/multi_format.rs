@@ -82,17 +82,9 @@ pub struct ParsingMetrics {
 }
 
 /// Multi-format parser orchestrator
-// TODO(#14): reserved for not-yet-implemented logic; see ROADMAP.
-#[allow(dead_code)]
 pub struct MultiFormatParser {
     /// Content extractor for mixed formats
     extractor: AispCodeBlockExtractor,
-
-    /// Whether to collect detailed metrics
-    collect_metrics: bool,
-
-    /// Whether to validate extracted AISP blocks
-    validate_extracted: bool,
 }
 
 impl Default for MultiFormatParser {
@@ -106,17 +98,13 @@ impl MultiFormatParser {
     pub fn new() -> Self {
         Self {
             extractor: AispCodeBlockExtractor::new(),
-            collect_metrics: false,
-            validate_extracted: true,
         }
     }
 
-    /// Create a parser with custom settings
-    pub fn with_options(collect_metrics: bool, validate_extracted: bool) -> Self {
+    /// Create a parser that rejects a document with a malformed AISP block
+    pub fn strict() -> Self {
         Self {
-            extractor: AispCodeBlockExtractor::with_options(true, validate_extracted),
-            collect_metrics,
-            validate_extracted,
+            extractor: AispCodeBlockExtractor::with_options(true, true),
         }
     }
 
@@ -139,11 +127,9 @@ impl MultiFormatParser {
 
         match analysis.format {
             DocumentFormat::PureAisp => self.parse_pure_aisp(content, detection_time_us),
-            DocumentFormat::MarkdownWithAisp => {
+            // In both, the AISP to read is what stands in code fences.
+            DocumentFormat::MarkdownWithAisp | DocumentFormat::MixedFormat => {
                 self.parse_markdown_with_aisp(content, analysis, detection_time_us)
-            }
-            DocumentFormat::MixedFormat => {
-                self.parse_mixed_format(content, analysis, detection_time_us)
             }
             DocumentFormat::Unknown => Err(AispError::UnsupportedFormat {
                 format: "Unknown document format".to_string(),
@@ -199,19 +185,15 @@ impl MultiFormatParser {
         // Parse each extracted AISP block
         let parsing_start = std::time::Instant::now();
         let mut aisp_documents = Vec::new();
-        let mut parsing_warnings = Vec::new();
+        let mut parsing_warnings = extraction_context.warnings.clone();
 
         for extracted_block in extracted_blocks {
+            // The extractor has reported it.
+            if extracted_block.content.trim().is_empty() {
+                continue;
+            }
             match self.parse_extracted_block(&extracted_block) {
-                Ok(mut parsed_doc) => {
-                    // Add extraction context to warnings if needed
-                    if extracted_block.content.trim().is_empty() {
-                        parsed_doc
-                            .warnings
-                            .push("Empty AISP block detected".to_string());
-                    }
-                    aisp_documents.push(parsed_doc);
-                }
+                Ok(parsed_doc) => aisp_documents.push(parsed_doc),
                 Err(e) => {
                     parsing_warnings.push(format!(
                         "Failed to parse AISP block at line {}: {}",
@@ -262,18 +244,6 @@ impl MultiFormatParser {
         })
     }
 
-    /// Parse mixed format document (basic implementation)
-    fn parse_mixed_format(
-        &self,
-        content: &str,
-        analysis: FormatAnalysis,
-        detection_time_us: u64,
-    ) -> AispResult<ParsedDocument> {
-        // For now, treat mixed format like markdown with AISP (tracked in #14)
-        // This could be enhanced to handle more complex mixed formats
-        self.parse_markdown_with_aisp(content, analysis, detection_time_us)
-    }
-
     /// Parse an individual extracted AISP block
     fn parse_extracted_block(
         &self,
@@ -287,12 +257,13 @@ impl MultiFormatParser {
             column: 0,
         })?;
 
-        // Collect any warnings from the parser
-        let warnings = parse_result
-            .warnings
-            .iter()
-            .map(|w| w.message.clone())
-            .collect();
+        // What the parser could not read is missing from the document.
+        let missing = parse_result.errors.iter().map(|e| {
+            let line = extracted_block.start_line + e.line;
+            format!("line {line}, not read: {}", e.message)
+        });
+        let warnings = parse_result.warnings.iter().map(|w| w.message.clone());
+        let warnings = missing.chain(warnings).collect();
 
         Ok(ParsedAispDocument {
             document,
@@ -490,7 +461,7 @@ This is markdown but has no AISP blocks."#;
 This is not valid AISP content
 ```"#;
 
-        let parser = MultiFormatParser::with_options(false, true); // Enable validation
+        let parser = MultiFormatParser::strict();
         let result = parser.parse(content);
 
         assert!(result.is_err());
@@ -532,5 +503,17 @@ This is not valid AISP content
 
         assert!(primary.is_some());
         assert_eq!(primary.unwrap().header.name, "test");
+    }
+
+    #[test]
+    fn what_is_lost_in_a_block_is_reported_at_its_line() {
+        let document = "𝔸5.1.t@2026-01-30\n⟦Σ:Types⟧{\n  T≜ℕ\n  not a type\n}\n⟦Ε⟧⟨δ≜0.75⟩";
+        let content = format!("# Title\n\n```aisp\n{document}\n```\n\n```aisp\n\n```\n");
+        let result = MultiFormatParser::new().parse(&content).unwrap();
+        let warnings = result.get_all_warnings();
+        let reported = |text: &str| warnings.iter().any(|w| w.starts_with(text));
+        assert!(reported("line 7, not read"), "{warnings:?}");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(reported("Empty AISP block at line 12"), "{warnings:?}");
     }
 }
