@@ -86,7 +86,7 @@ enum Tok {
 pub(crate) fn is_built_in(name: &str) -> bool {
     matches!(name, "true" | "false")
         || name.chars().count() == 1
-            && name.contains(|c| ".:⊤⊥∅𝒫λ∀∃¬￢∧∨⇒→⇔↔=≡≠<≤>≥∈∉⊆+-*×·%∪∩".contains(c))
+            && name.contains(|c| ".:⊤⊥∅𝒫λ∀∃¬￢∧∨⇒→⇔↔=≡≠≢<≤>≥∈∉⊆+-*×·%∪∩".contains(c))
 }
 
 /// Comments must be gone already: here their signs are unsupported symbols, so a
@@ -369,7 +369,7 @@ impl Parser {
         };
         Some(match c {
             '=' | '≡' => BinOp::Eq,
-            '≠' => BinOp::Ne,
+            '≠' | '≢' => BinOp::Ne,
             '<' => BinOp::Lt,
             '≤' => BinOp::Le,
             '>' => BinOp::Gt,

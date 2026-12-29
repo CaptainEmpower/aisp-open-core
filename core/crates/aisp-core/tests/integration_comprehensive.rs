@@ -151,17 +151,6 @@ fn test_error_handling() {
     println!("✓ Error handling validation successful");
 }
 
-/// Test Phase 2 module accessibility
-#[test]
-fn test_phase2_modules() {
-    // Test that Phase 2 modules are accessible (compilation test)
-    let _adv_theorem = aisp_core::advanced_theorem_prover::AdvancedTheoremProver::new();
-    let _cat_verifier = aisp_core::category_theory_verifier::CategoryTheoryVerifier::new();
-    let _math_parser = aisp_core::mathematical_notation_parser::MathematicalNotationParser::new();
-
-    println!("✓ Phase 2 modules accessible");
-}
-
 /// Performance baseline test
 #[test]
 fn test_performance_baseline() {
@@ -303,7 +292,6 @@ fn test_integration_comprehensive() {
     test_library_imports();
     test_validator_instantiation();
     test_error_handling();
-    test_phase2_modules();
     test_api_stability();
 
     let duration = start.elapsed();

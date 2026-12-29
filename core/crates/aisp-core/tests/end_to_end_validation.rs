@@ -197,7 +197,6 @@ fn test_invalid_document_syntax() {
 }
 
 #[test]
-#[ignore = "#18: missing-block rejection relaxed in non-strict mode; block-requirement semantics under consolidation"]
 fn test_missing_required_blocks() {
     let document = TestDocumentBuilder::new().build(); // No blocks
 
@@ -287,44 +286,9 @@ fn test_semantic_analysis_integration() {
 
     assert!(result.valid, "Expected document to be valid");
 
-    // Check that semantic analysis was performed
-    assert!(
-        result.semantic_analysis.is_some(),
-        "Expected semantic analysis results"
-    );
-    if let Some(analysis) = result.semantic_analysis {
-        assert!(analysis.delta() > 0.0, "Expected positive semantic density");
-        assert!(
-            analysis.tier() != QualityTier::Reject,
-            "Expected non-reject tier"
-        );
-    }
-}
-
-#[test]
-fn test_symbol_statistics_collection() {
-    let document = TestDocumentBuilder::new()
-        .with_meta_block("domain≜symbol_test")
-        .with_types_block("Operator≜{∧,∨,¬,∀,∃}")
-        .with_rules_block("∀o:Operator→Valid(o)")
-        .with_functions_block("apply≜λo.o")
-        .with_evidence_block("⟨δ≜0.9;φ≜150;τ≜◊⁺⁺⟩")
-        .build();
-
-    let mut config = ValidationConfig::default();
-    config.include_symbol_stats = true;
-
-    let validator = AispValidator::with_config(config);
-    let result = validator.validate(&document);
-
-    assert!(result.valid, "Expected document to be valid");
-
-    if let Some(analysis) = result.semantic_analysis {
-        let stats = analysis.symbol_stats();
-        // symbol_stats() currently returns MockSymbolStats; just confirm the
-        // category-count map is accessible without panicking.
-        let _ = stats.category_counts.len();
-    }
+    assert!(result.delta > 0.0, "Expected positive semantic density");
+    assert_ne!(result.tier, QualityTier::Reject);
+    assert_eq!(result.ambiguity, 0.0, "Every statement was read");
 }
 
 #[test]

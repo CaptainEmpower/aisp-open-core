@@ -1,5 +1,5 @@
-//! Acceptance test for the library path: run `FormalVerifier::verify` (the
-//! library's Z3-backed path) on every lemma in a corpus directory, and judge each
+//! Acceptance test for the library path: run `verify_rules` (the library's
+//! Z3-backed verifier) on every lemma in a corpus directory, and judge each
 //! result against `MANIFEST.tsv`. Usage: `camel-lemma-driver <lemmas-dir>`.
 //! Exits 1 on any disagreement and 2 on a malformed corpus.
 //!
@@ -10,31 +10,24 @@
 //!
 //! Verdict on this path:
 //!
-//! - proved: status `Verified` with at least one property checked. A `Verified`
-//!   over zero properties examined nothing and is not a proof.
-//! - refuted: at least one failure whose reason is a counterexample, under
-//!   `Failed` or `PartiallyVerified`.
-//! - none: anything else (timeouts, unsupported properties,
-//!   `ProofGenerationFailed`, any parse error, since the parser drops a block it
-//!   cannot parse and carries on), matching the README's "Unknown counts
-//!   as not refuted".
+//! - proved: at least one rule, and every rule proved.
+//! - refuted: at least one rule refuted with a counterexample.
+//! - none: anything else (a rule left unknown, no rules, or any parse error,
+//!   since the parser drops what it cannot read and carries on), matching the
+//!   README's "Unknown counts as not refuted".
 //!
 //! The corpus is judged twice, forward and in reverse; a lemma whose verdict
 //! differs between the two passes gets none.
 //!
 //! The pairing rule is shared with `run.sh`: a row agrees only if its verdict
 //! matches the manifest AND its partner's verdict matches the partner's (the
-//! opposite one, so the two differ). `FormalVerifier` also
-//! derives properties from `⟦Σ⟧` types and does not say which rule a property
-//! came from, but partners are identical outside `⟦Γ⟧`. So any result that does
-//! not depend on the rule's content gives both partners the same verdict and
-//! fails both rows.
-use aisp_core::{
-    formal_verification::{FailureReason, FormalVerifier, VerificationFailure, VerificationStatus},
-    parser::AispParser,
-};
+//! opposite one, so the two differ). Partners are identical outside `⟦Γ⟧`, so any
+//! result that does not depend on the rule's content gives both partners the same
+//! verdict and fails both rows.
+use aisp_core::{parser::AispParser, rule_verification::verify_rules};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 struct Row {
     status: String,
@@ -189,12 +182,6 @@ fn load_corpus(dir: &Path) -> BTreeMap<String, Entry> {
     entries
 }
 
-fn has_counterexample(failures: &[VerificationFailure]) -> bool {
-    failures
-        .iter()
-        .any(|f| matches!(f.reason, FailureReason::Counterexample(_)))
-}
-
 fn judge(src: &str) -> Row {
     let row = |status: String, counts: String, verdict| Row {
         status,
@@ -228,29 +215,16 @@ fn judge(src: &str) -> Row {
         );
         return row(status, "-".into(), "none");
     }
-    let r = match FormalVerifier::new().verify(&doc) {
-        Err(e) => return row(format!("ERROR: {e}"), "-".into(), "none"),
-        Ok(r) => r,
+    let r = verify_rules(&doc, Duration::from_secs(30), Duration::from_secs(300));
+    let counts = format!("{}/{}/{}", r.rules.len(), r.proved(), r.refuted());
+    let (label, verdict) = if r.refuted() > 0 {
+        ("counterexample", "refuted")
+    } else if r.all_proved() {
+        ("all proved", "proved")
+    } else {
+        ("not decided", "none")
     };
-    let st = &r.statistics;
-    let counts = format!(
-        "{}/{}/{}",
-        st.properties_checked, st.successful_verifications, st.failed_verifications
-    );
-    let (label, verdict) = match &r.status {
-        VerificationStatus::Verified if st.properties_checked > 0 => {
-            ("Verified".to_string(), "proved")
-        }
-        VerificationStatus::Verified => ("Verified (nothing checked)".to_string(), "none"),
-        VerificationStatus::Failed(fs)
-        | VerificationStatus::PartiallyVerified { failures: fs, .. }
-            if has_counterexample(fs) =>
-        {
-            ("counterexample".to_string(), "refuted")
-        }
-        other => (format!("{other:?}").chars().take(60).collect(), "none"),
-    };
-    row(label, counts, verdict)
+    row(label.to_string(), counts, verdict)
 }
 
 fn main() {
@@ -285,7 +259,7 @@ fn main() {
     }
     let mut disagreements = 0;
     println!(
-        "| lemma | expected | status | checked/ok/failed | verdict | partner verdict | agrees |"
+        "| lemma | expected | status | rules/proved/refuted | verdict | partner verdict | agrees |"
     );
     println!("|---|---|---|---|---|---|---|");
     for (id, r) in &rows {

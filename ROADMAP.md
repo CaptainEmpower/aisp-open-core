@@ -57,18 +57,18 @@ The README and reference docs must not state what the repository cannot demonstr
 |----|------|---------------------|--------|
 | R-06 | Rewrite README/reference claims: present 40–65%, <2%, 97×, and +22% SWE-bench as hypotheses under validation or remove them; remove "mathematically proven" language; clarify the Harvard badge refers to an ALM capstone | No quantitative claim in README/docs without a linked artifact (data, harness, or citation) | Planned |
 | R-07 | Reconcile contradictory research docs: `VERIFICATION_SUCCESS_REPORT.md` ("MATHEMATICALLY PROVEN") vs `soundness_completeness_analysis.md` ("DO NOT RELY ON CURRENT VERIFICATION RESULTS") — keep the accurate one, retract or annotate the other | A single, consistent statement of verification status in `docs/research/` | Done — the reports in `docs/research/` that overstate it carry a retraction notice, as do the validation reports in `core/`. The ADRs in `core/docs/adr/` are kept as written, with a notice in their index |
-| R-08 | Replace hardcoded results in `reference_validator/feature_verification.rs` with real checks or explicit `NotImplemented` status | No verification path returns `smt_verified: true` from a constant | Planned |
+| R-08 | Replace hardcoded results in `reference_validator/feature_verification.rs` with real checks or explicit `NotImplemented` status | No verification path returns `smt_verified: true` from a constant | Done — the reference validator is removed; every verdict comes from Z3 (`rule_verification`) |
 
 ## Phase 2 — Engineering consolidation
 
 | ID | Item | Acceptance criteria | Status |
 |----|------|---------------------|--------|
-| R-09 | Consolidate duplicate pipelines: `semantic/pipeline/` vs `semantic/verification_pipeline/` | One pipeline, with the other removed or merged; callers updated | Planned |
-| R-10 | Isolate research modules (`anti_drift`, `ghost_intent_search`, `pocket_architecture`, temporal stubs, etc.) into an `experimental` module or feature flag, clearly marked unsupported | Core build/test does not depend on experimental modules; README distinguishes supported vs experimental surface | Planned |
+| R-09 | Consolidate duplicate pipelines: `semantic/pipeline/` vs `semantic/verification_pipeline/` | One pipeline, with the other removed or merged; callers updated | Done — both pipelines are removed. They never affected a verdict |
+| R-10 | Isolate research modules (`anti_drift`, `ghost_intent_search`, `pocket_architecture`, temporal stubs, etc.) into an `experimental` module or feature flag, clearly marked unsupported | Core build/test does not depend on experimental modules; README distinguishes supported vs experimental surface | Done — the research modules are removed rather than isolated: nothing used them, and several reported proofs that were never made. They remain in the git history before 0.2.0 |
 | R-11 | Replace `panic!()` in parser/validator paths with `Result`-based errors | No `panic!` reachable from public parse/validate APIs; fuzz/property tests confirm | Planned |
 | R-12 | Consolidate the 15 per-module `types.rs` files into a coherent shared type hierarchy; reduce the 337 build warnings | Warning count ratcheted down in CI; shared error/result types | In progress — `cargo clippy --workspace --all-targets -- -D warnings` now passes. All `dead_code`, `unused_imports`, `unused_assignments`, and rustc semantic lints (`deprecated`, `unexpected_cfgs`, `ambiguous_glob_reexports`, `unstable_name_collisions`, `non_camel_case_types`) were fixed at the source; the remaining pervasive clippy **style/design** lints are explicitly allowed in `[workspace.lints.clippy]` pending source cleanup. Remaining: rewrite the allowed style lints and consolidate the `types.rs` files |
 | R-13 | Deduplicate the five overlapping `formal_verification_*` test files into one suite | Single formal-verification test entry point; no redundant suites | Done — ten suites gated behind nonexistent `*-deprecated` features removed; `property_testing_formal` restored to current APIs. Consolidated the overlapping integration suites (`formal_integration_simple`, `simple_integration`, `working_integration`) into two SRP-aligned entry points — `formal_verification_integration` (formal/Z3 path) and `validation_pipeline_integration` (parser→validator pipeline) — deduplicating identical scenarios with zero coverage loss; `satisfiability_integration` and `integration_comprehensive` kept as distinct suites |
-| R-21 | Complete (or honestly retire) the stubbed verification subsystems surfaced by the dead-code audit. Every struct/field/method carrying `#[allow(dead_code)] // TODO(R-06/R-07)` marks machinery that is constructed but never exercised (e.g. concurrent-process discovery returns empty, proof/Z3 components stored but never invoked, the behavioral assessment still uses a legacy string model). These markers make the "not yet implemented" status explicit instead of deleting the scaffolding or faking capability | No `TODO(R-06/R-07)` marker remains without either a real implementation that exercises the field/method or its removal; `cargo clippy -- -D warnings` stays green | In progress — dead-code audit complete and all 99 `dead_code` warnings resolved (small genuine gaps wired up: `determine_status` now drives `EnhancedZ3Verifier::verify_document` status instead of a hardcoded `AllVerified`; Z3 contexts are returned to the pool in `production_verifier`; the rossnet temporal heuristic is shared). Remaining: implement the subsystems behind the `TODO(R-06/R-07)` markers |
+| R-21 | Complete (or honestly retire) the stubbed verification subsystems surfaced by the dead-code audit. Every struct/field/method carrying `#[allow(dead_code)] // TODO(R-06/R-07)` marks machinery that is constructed but never exercised (e.g. concurrent-process discovery returns empty, proof/Z3 components stored but never invoked, the behavioral assessment still uses a legacy string model). These markers make the "not yet implemented" status explicit instead of deleting the scaffolding or faking capability | No `TODO(R-06/R-07)` marker remains without either a real implementation that exercises the field/method or its removal; `cargo clippy -- -D warnings` stays green | Done — retired: the stubbed subsystems are removed (#10–#13, #15–#17) |
 
 ## Phase 3 — Formal verification done right
 
@@ -78,8 +78,8 @@ The phased plan in `docs/research/soundness_completeness_analysis.md` is the ref
 | ID | Item | Acceptance criteria | Status |
 |----|------|---------------------|--------|
 | R-14 | Define the decidable fragment of AISP that will be verified (syntax, basic types, bounded arithmetic); document exclusions (self-reference, recursive optimization) | Written fragment definition in `docs/research/` | Done for `⟦Γ⟧` rules — see "The formal level" in the README |
-| R-15 | Implement real SMT verification for the fragment: properties proven as **validity** (UNSAT of negation), never satisfiability presented as proof | Each verified property has a Z3 query checked into the repo with expected UNSAT result; CI runs them under the z3 feature | Done for `⟦Γ⟧` rules (#33, #34) — `aisp-core/src/rule_verification`, checked in CI against `evidence/camel-lemmas`. Other modules still contain placeholder proofs (#11, #12) |
-| R-16 | Resource bounds: timeouts and memory limits on all solver calls; `Unknown` is a first-class result | No unbounded solver invocation; timeout paths tested | Partly done — `⟦Γ⟧` rules have time and size limits; no memory limit |
+| R-15 | Implement real SMT verification for the fragment: properties proven as **validity** (UNSAT of negation), never satisfiability presented as proof | Each verified property has a Z3 query checked into the repo with expected UNSAT result; CI runs them under the z3 feature | Done for `⟦Γ⟧` rules (#33, #34) — `aisp-core/src/rule_verification`, checked in CI against `evidence/camel-lemmas` and against direct evaluation of random rules. The modules with placeholder proofs are removed |
+| R-16 | Resource bounds: timeouts and memory limits on all solver calls; `Unknown` is a first-class result | No unbounded solver invocation; timeout paths tested | Done — every query has time and size limits, and Z3 a memory limit of 1 GB |
 
 ## Phase 4 — Empirical validation (science)
 
@@ -96,11 +96,12 @@ The path from "interesting hypothesis" to "peer-reviewed result".
 
 ## Stub / TODO audit (2026-06)
 
+> **Closed out in 0.2.0:** the modules behind #10–#13 and #15–#17 are removed, and δ
+> is now computed from the document. #14 and #18 remain.
+
 A sweep of `simplified` / `placeholder` / `for now` / `TODO` markers, plus the
 dead-code audit, was grouped into GitHub tracking issues by subsystem and mapped
-to the roadmap items above. In-code markers reference these issue numbers
-(`// TODO(#N)` and `(tracked in #N)`), so each stubbed/simplified site links to
-its issue.
+to the roadmap items above.
 
 | Issue | Subsystem | Roadmap |
 |-------|-----------|---------|

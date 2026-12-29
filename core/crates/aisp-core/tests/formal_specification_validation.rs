@@ -205,17 +205,6 @@ impl FormalValidationAssertion {
         );
         self
     }
-
-    pub fn has_complete_evidence(self) -> Self {
-        if let Some(analysis) = &self.result.semantic_analysis {
-            // Check that evidence includes formal proofs
-            let stats = analysis.symbol_stats();
-            // Note: symbol_stats() returns MockSymbolStats, so we check it's accessible
-            let _ = stats.category_counts.len();
-            // Additional formal evidence validation would go here
-        }
-        self
-    }
 }
 
 #[test]
@@ -227,8 +216,7 @@ fn test_formal_specification_compliance() {
         .is_formally_valid()
         .has_tier(QualityTier::Platinum) // ◊⁺⁺: complete formal compliance, δ ≥ 0.75
         .has_delta_above(0.75) // Should meet ◊⁺⁺ threshold
-        .validates_core_invariant()
-        .has_complete_evidence();
+        .validates_core_invariant();
 }
 
 #[test]
@@ -263,7 +251,7 @@ fn test_signal_orthogonality_requirements() {
 }
 
 #[test]
-#[ignore = "#18: false premise — the validator computes δ from semantic analysis, it does not echo the evidence `δ≜` claim, so writing δ≜0.45 does not yield a Silver result (computed δ is ~1.0 for a minimal valid doc). tier() now follows the spec δ-ladder; exercising the graded ladder needs quality-graded δ computation (blocked on the delta-computation stub)."]
+#[ignore = "#18: false premise: δ is computed from the document, not read from its evidence block"]
 fn test_quality_tier_thresholds() {
     // Test formal tier thresholds from reference.md
     let test_cases = vec![
@@ -465,7 +453,7 @@ fn test_formal_verification_integration() {
     let result = validator.validate(FORMAL_COMPLIANT_DOCUMENT);
 
     // Check for formal verification first
-    let has_formal_verification = result.formal_verification.is_some();
+    let has_formal_verification = result.rule_verification.is_some();
 
     FormalValidationAssertion::new(result)
         .is_formally_valid()

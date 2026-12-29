@@ -328,6 +328,19 @@ fn tokenize(source: &str, start: usize) -> Vec<Token> {
     tokens
 }
 
+/// The alphabet 𝔄 of the specification (`⟦Ω:Foundation⟧`).
+const ALPHABET: &str = "⊤⊥∧∨¬→↔∀∃λΠΣ≜≡≢∈∉⊂⊃∪∩∘⊕⊖⊗⟨⟩⟦⟧⊢⊨↦⇒∎";
+
+/// The share of the tokens of `source` that are symbols of 𝔄, from 0 to 1.
+pub(crate) fn alphabet_share(source: &str) -> f64 {
+    let tokens = tokenize(source, 0);
+    let symbols = tokens
+        .iter()
+        .filter(|t| source[t.span.clone()].chars().all(|c| ALPHABET.contains(c)))
+        .count();
+    symbols as f64 / tokens.len().max(1) as f64
+}
+
 /// The end of the run of characters from `at` that satisfy `pred`.
 fn end_of(source: &str, at: usize, pred: impl Fn(char) -> bool) -> usize {
     source[at..]

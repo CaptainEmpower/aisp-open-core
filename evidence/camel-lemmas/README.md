@@ -82,6 +82,6 @@ Run (each exits 1 on any disagreement and 2 on a malformed corpus):
 
 - `./ground-truth.sh`: the expected verdicts against Z3 (needs `z3`; set `Z3` to its path). This one should pass.
 - `./run.sh`: the CLI path (needs a Z3-enabled `aisp-cli`; set `AISP_CLI` to its path).
-- `cargo run --release --manifest-path driver/Cargo.toml -- lemmas`: the library path (`FormalVerifier`).
+- `cargo run --release --manifest-path driver/Cargo.toml -- lemmas`: the library path (`verify_rules`).
 
 Results: `RESULTS.md`.

@@ -5,13 +5,12 @@
 
 use super::structural_validator::{StructuralValidationConfig, StructuralValidator};
 use super::types::{ValidationConfig, ValidationResult};
-use super::verification_methods::VerificationMethods;
 use crate::ast::canonical::CanonicalAispDocument as AispDocument;
 use crate::ast::canonical::IntoCanonical;
 use crate::error::*;
 use crate::parser::robust_parser::{ParseErrorType, RobustAispParser, WarningType};
 use crate::rule_verification::{verify_rules, RuleVerificationReport};
-use crate::semantic::SemanticAnalyzer;
+use crate::semantic::Density;
 use crate::AISP_VERSION;
 use std::time::Instant;
 
@@ -27,102 +26,35 @@ struct ParsedDocument {
 }
 
 /// Main AISP validator engine
-///
-/// # Contracts
-///
-/// ## Invariants
-/// - `config` and `verification_methods.config` must always be synchronized
-/// - Validator maintains immutable configuration during validation operations
-/// - Thread-safe for concurrent read operations (validation)
-///
-/// ## Performance Guarantees  
-/// - Document size validation: O(1)
-/// - Parse phase: O(n) where n = document size
-/// - Semantic analysis: O(m*log(m)) where m = number of semantic elements
-/// - Total validation: O(n + m*log(m)) typical case
 pub struct AispValidator {
     config: ValidationConfig,
-    verification_methods: VerificationMethods,
     structural_validator: StructuralValidator,
 }
 
 impl AispValidator {
     /// Create a new validator with default configuration
-    ///
-    /// # Contracts
-    /// ## Postconditions
-    /// - Returns validator with `ValidationConfig::default()` settings
-    /// - `config` and `verification_methods.config` are synchronized
-    /// - Validator ready for immediate use without configuration
-    ///
-    /// # Performance
-    /// - Time complexity: O(1)
-    /// - Space complexity: O(1)
     pub fn new() -> Self {
-        let config = ValidationConfig::default();
-        let verification_methods = VerificationMethods::new(config.clone());
-        // Structural strictness follows the document's strict_mode: in strict
-        // mode all five blocks must be present, non-empty, and in canonical
-        // order; otherwise these are relaxed (block order and a complete block
-        // set are not mandatory for an otherwise-valid document).
-        let structural_config = StructuralValidationConfig {
-            require_all_blocks: config.strict_mode,
-            allow_empty_blocks: !config.strict_mode,
-            validate_block_order: config.strict_mode,
-        };
-        let structural_validator = StructuralValidator::with_config(structural_config);
-
-        Self {
-            config,
-            verification_methods,
-            structural_validator,
-        }
+        Self::with_config(ValidationConfig::default())
     }
 
     /// Create a new validator with custom configuration
-    ///
-    /// # Contracts
-    /// ## Preconditions
-    /// - `config` must be a valid ValidationConfig
-    ///
-    /// ## Postconditions
-    /// - Returns validator using the provided configuration
-    /// - `config` and `verification_methods.config` are synchronized
-    /// - All verification methods configured according to provided settings
     pub fn with_config(config: ValidationConfig) -> Self {
-        let verification_methods = VerificationMethods::new(config.clone());
-        // Structural strictness follows the document's strict_mode: in strict
-        // mode all five blocks must be present, non-empty, and in canonical
-        // order; otherwise these are relaxed (block order and a complete block
-        // set are not mandatory for an otherwise-valid document).
-        let structural_config = StructuralValidationConfig {
+        // In strict mode all five blocks must be present, non-empty and in
+        // canonical order.
+        let structural_validator = StructuralValidator::with_config(StructuralValidationConfig {
             require_all_blocks: config.strict_mode,
             allow_empty_blocks: !config.strict_mode,
             validate_block_order: config.strict_mode,
-        };
-        let structural_validator = StructuralValidator::with_config(structural_config);
-
+        });
         Self {
             config,
-            verification_methods,
             structural_validator,
         }
     }
 
     /// Update validator configuration
     pub fn configure(&mut self, config: ValidationConfig) {
-        self.verification_methods = VerificationMethods::new(config.clone());
-        // Structural strictness follows the document's strict_mode: in strict
-        // mode all five blocks must be present, non-empty, and in canonical
-        // order; otherwise these are relaxed (block order and a complete block
-        // set are not mandatory for an otherwise-valid document).
-        let structural_config = StructuralValidationConfig {
-            require_all_blocks: config.strict_mode,
-            allow_empty_blocks: !config.strict_mode,
-            validate_block_order: config.strict_mode,
-        };
-        self.structural_validator = StructuralValidator::with_config(structural_config);
-        self.config = config;
+        *self = Self::with_config(config);
     }
 
     /// Get reference to current configuration
@@ -132,29 +64,8 @@ impl AispValidator {
 
     /// Validate AISP document from source text
     ///
-    /// # Contracts
-    /// ## Preconditions
-    /// - `source` must be valid UTF-8 string
-    /// - `self.config` must be properly initialized
-    ///
-    /// ## Postconditions
-    /// - Returns complete ValidationResult with all configured checks
-    /// - `result.valid` reflects overall document validity
-    /// - `result.warnings` contains all non-fatal issues found
-    /// - `result.error` is Some(_) if validation failed critically
-    /// - Performance timing included if `config.include_timing` is true
-    ///
-    /// ## Performance Guarantees
-    /// - Fails fast on oversized documents (> config.max_document_size)
-    /// - Parsing limited to O(n) where n = source.len()  
-    /// - Semantic analysis bounded by configured timeouts
-    /// - Total time ≤ max(parse_time, semantic_time, verification_time)
-    ///
-    /// ## Security Properties
-    /// - Document size limits prevent resource exhaustion
-    /// - Parser handles malformed input safely
-    /// - Unicode normalization prevents injection attacks
-    /// - Formal verification catches logical inconsistencies
+    /// Never panics on malformed input. The document must parse, reach the
+    /// Bronze tier and, with `enable_formal_verification`, have its rules proved.
     pub fn validate(&self, source: &str) -> ValidationResult {
         let start_time = Instant::now();
         let document_size = source.len();
@@ -230,40 +141,6 @@ impl AispValidator {
             all_warnings.push(AispWarning::warning(warning));
         }
 
-        // Perform semantic analysis
-        let (mut analysis, semantic_time) =
-            match self.perform_semantic_analysis(&document, document_size) {
-                Ok(result) => result,
-                Err(validation_result) => return validation_result,
-            };
-
-        // Merge warnings from semantic analysis
-        all_warnings.extend(analysis.warnings().into_iter().map(AispWarning::warning));
-
-        // Apply strict mode checks
-        if self.config.strict_mode {
-            self.verification_methods.apply_strict_checks(&mut analysis);
-        }
-
-        // Perform additional verifications
-        let verification_results =
-            self.perform_additional_verifications(&document, &analysis, document_size);
-
-        // Handle verification failures
-        if let Err(validation_result) = verification_results {
-            return validation_result;
-        }
-
-        let (
-            formal_verification,
-            trivector_validation,
-            enhanced_z3_verification,
-            ghost_intent_validation,
-            rossnet_validation,
-            hebbian_validation,
-            anti_drift_validation,
-        ) = verification_results.unwrap();
-
         let rule_verification = self.config.enable_formal_verification.then(|| {
             // `z3_timeout` bounds each rule; ten times that bounds the document.
             verify_rules(
@@ -273,25 +150,15 @@ impl AispValidator {
             )
         });
 
-        // Create final result
-        let mut result = ValidationResult::success(
-            analysis,
+        let ambiguity = ambiguity(&document, parse_errors.len());
+        let mut result = ValidationResult::read(
+            Density::of(source),
+            self.config.require_density,
+            ambiguity,
             document_size,
             parse_time,
-            semantic_time,
-            if self.config.include_ast {
-                Some(document)
-            } else {
-                None
-            },
-            formal_verification,
-            trivector_validation,
-            enhanced_z3_verification,
-            ghost_intent_validation,
-            rossnet_validation,
-            hebbian_validation,
-            anti_drift_validation,
         );
+        result.ast = self.config.include_ast.then_some(document);
 
         let failure = rule_verification
             .as_ref()
@@ -310,7 +177,6 @@ impl AispValidator {
             result.total_time = Some(start_time.elapsed());
         }
 
-        // Override warnings with collected warnings
         result.warnings = all_warnings;
 
         result
@@ -449,202 +315,12 @@ impl AispValidator {
             unchecked_block,
         })
     }
+}
 
-    /// Perform semantic analysis
-    fn perform_semantic_analysis(
-        &self,
-        document: &AispDocument,
-        document_size: usize,
-    ) -> Result<(crate::semantic::DeepVerificationResult, std::time::Duration), ValidationResult>
-    {
-        let semantic_start = Instant::now();
-        let mut analyzer = SemanticAnalyzer::new();
-        let analysis = match analyzer.analyze(document) {
-            Ok(analysis) => analysis,
-            Err(error) => {
-                return Err(ValidationResult::failed(error, document_size));
-            }
-        };
-        let semantic_time = semantic_start.elapsed();
-
-        Ok((analysis, semantic_time))
-    }
-
-    /// Perform additional verification methods
-    fn perform_additional_verifications(
-        &self,
-        document: &AispDocument,
-        analysis: &crate::semantic::DeepVerificationResult,
-        document_size: usize,
-    ) -> Result<
-        (
-            Option<crate::semantic::DeepVerificationResult>,
-            Option<crate::tri_vector_validation::TriVectorValidationResult>,
-            Option<crate::z3_verification::canonical_types::Z3VerificationResult>,
-            Option<crate::ghost_intent_validation::GhostIntentValidationResult>,
-            Option<crate::rossnet_scoring::RossNetValidationResult>,
-            Option<crate::hebbian_learning::HebbianValidationResult>,
-            Option<crate::anti_drift::AntiDriftValidationResult>,
-        ),
-        ValidationResult,
-    > {
-        // Perform formal verification if enabled
-        let formal_verification = if self.config.enable_formal_verification {
-            match self
-                .verification_methods
-                .perform_formal_verification(document, analysis)
-            {
-                Ok(verification_result) => Some(verification_result),
-                Err(_err) => None, // Log warning elsewhere
-            }
-        } else {
-            None
-        };
-
-        // Perform tri-vector validation if enabled
-        let trivector_validation = if self.config.enable_trivector_validation {
-            match self
-                .verification_methods
-                .perform_trivector_validation(document)
-            {
-                Ok(trivector_result) => Some(trivector_result),
-                Err(_err) => None, // Log warning elsewhere
-            }
-        } else {
-            None
-        };
-
-        // Perform enhanced Z3 verification if enabled
-        let enhanced_z3_verification = if self.config.enable_enhanced_z3 {
-            match self
-                .verification_methods
-                .perform_enhanced_z3_verification(document, trivector_validation.as_ref())
-            {
-                Ok(z3_result) => Some(z3_result),
-                Err(err) => {
-                    // Formal verification failure should cause validation to fail, not just warn
-                    if self.config.strict_formal_verification {
-                        return Err(ValidationResult::failed(
-                            AispError::validation_error(
-                                format!("Enhanced Z3 verification failed: {}. Enable 'strict_formal_verification: false' to downgrade to warnings.", err)
-                            ),
-                            document_size,
-                        ));
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-
-        // Perform ghost intent validation if enabled
-        let ghost_intent_validation = if self.config.enable_ghost_intent_validation {
-            match self
-                .verification_methods
-                .perform_ghost_intent_validation(document)
-            {
-                Ok(ghost_result) => Some(ghost_result),
-                Err(err) => {
-                    if self.config.strict_formal_verification {
-                        return Err(ValidationResult::failed(
-                            AispError::validation_error(
-                                format!("Ghost intent validation failed: {}. Enable 'strict_formal_verification: false' to downgrade to warnings.", err)
-                            ),
-                            document_size,
-                        ));
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-
-        // Perform RossNet scoring validation if enabled
-        let rossnet_validation = if self.config.enable_rossnet_scoring {
-            match self
-                .verification_methods
-                .perform_rossnet_validation(document, analysis)
-            {
-                Ok(rossnet_result) => Some(rossnet_result),
-                Err(err) => {
-                    if self.config.strict_formal_verification {
-                        return Err(ValidationResult::failed(
-                            AispError::validation_error(
-                                format!("RossNet scoring validation failed: {}. Enable 'strict_formal_verification: false' to downgrade to warnings.", err)
-                            ),
-                            document_size,
-                        ));
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-
-        // Perform Hebbian learning validation if enabled
-        let hebbian_validation = if self.config.enable_hebbian_learning {
-            match self
-                .verification_methods
-                .perform_hebbian_validation(document, analysis)
-            {
-                Ok(hebbian_result) => Some(hebbian_result),
-                Err(err) => {
-                    if self.config.strict_formal_verification {
-                        return Err(ValidationResult::failed(
-                            AispError::validation_error(
-                                format!("Hebbian learning validation failed: {}. Enable 'strict_formal_verification: false' to downgrade to warnings.", err)
-                            ),
-                            document_size,
-                        ));
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-
-        // Perform anti-drift protocol validation if enabled
-        let anti_drift_validation = if self.config.enable_anti_drift {
-            match self
-                .verification_methods
-                .perform_anti_drift_validation(document, analysis)
-            {
-                Ok(anti_drift_result) => Some(anti_drift_result),
-                Err(err) => {
-                    if self.config.strict_formal_verification {
-                        return Err(ValidationResult::failed(
-                            AispError::validation_error(
-                                format!("Anti-drift protocol validation failed: {}. Enable 'strict_formal_verification: false' to downgrade to warnings.", err)
-                            ),
-                            document_size,
-                        ));
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-
-        Ok((
-            formal_verification,
-            trivector_validation,
-            enhanced_z3_verification,
-            ghost_intent_validation,
-            rossnet_validation,
-            hebbian_validation,
-            anti_drift_validation,
-        ))
-    }
+/// The share of statements that could not be read, `Ambig` in the specification.
+fn ambiguity(document: &AispDocument, unread: usize) -> f64 {
+    let read: usize = document.blocks.iter().map(|b| b.statement_count()).sum();
+    unread as f64 / (read + unread).max(1) as f64
 }
 
 impl Default for AispValidator {

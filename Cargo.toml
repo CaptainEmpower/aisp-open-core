@@ -11,7 +11,7 @@ resolver = "2"
 
 # Workspace package defaults
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Sylvan Ravinet (https://github.com/sravinet)", "Bradley Ross (https://github.com/bar181)"]
 license = "MIT OR Apache-2.0"
@@ -30,11 +30,6 @@ tokio = { version = "1.0", features = ["full"] }
 clap = { version = "4.0", features = ["derive"] }
 colored = "2.0"
 indicatif = "0.18"
-
-# Analysis dependencies
-petgraph = "0.6"
-chrono = "0.4"
-uuid = { version = "1.0", features = ["v4"] }
 
 # Testing dependencies
 proptest = "1.0"

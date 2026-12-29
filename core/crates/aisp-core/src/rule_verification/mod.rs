@@ -13,7 +13,7 @@
 //!
 //! - Quantifiers `∀`/`∃` over `ℕ ℤ ℝ 𝔹`, `𝒫(T)` of those, and `⟦Σ⟧` aliases;
 //!   every variable must be bound.
-//! - `¬ ∧ ∨ ⇒ ⇔`, `= ≡ ≠ < ≤ > ≥`, `+ - *`, `%` by a positive literal,
+//! - `¬ ∧ ∨ ⇒ ⇔`, `= ≡ ≠ ≢ < ≤ > ≥`, `+ - *`, `%` by a positive literal,
 //!   `∈ ∉ ⊆ ∪ ∩ ∅`, and calls to non-recursive `⟦Λ⟧` definitions.
 //! - `ℕ` subtraction is integer subtraction (`2-3` is `-1`).
 //!
@@ -142,11 +142,23 @@ fn verify_rule(
     (outcome, Some(query.smt))
 }
 
+/// The most memory Z3 may use, in megabytes. A query that needs more is unknown.
+#[cfg(feature = "z3-verification")]
+const MEMORY_LIMIT_MB: u32 = 1024;
+
+/// Z3 has one memory limit for the whole process, so it is set once.
+#[cfg(feature = "z3-verification")]
+fn limit_memory() {
+    static LIMIT: std::sync::Once = std::sync::Once::new();
+    LIMIT.call_once(|| z3::set_global_param("memory_max_size", &MEMORY_LIMIT_MB.to_string()));
+}
+
 #[cfg(feature = "z3-verification")]
 fn check(query: &encode::Query, budget: Duration) -> RuleOutcome {
     use z3::{Params, SatResult, Solver};
 
     let solver = Solver::new();
+    limit_memory();
     let mut params = Params::new();
     // Z3 reads 2^32-1 as "no timeout", so stay below it.
     let ms = budget.as_millis().clamp(1, u32::MAX as u128 - 1) as u32;

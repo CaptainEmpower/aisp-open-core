@@ -60,27 +60,7 @@ test-formal: check-formal
     C_INCLUDE_PATH=/opt/homebrew/include \
     LIBRARY_PATH=/opt/homebrew/lib \
     PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig \
-    cargo test --lib z3_verification::tests::test_z3_availability -- --nocapture
-
-# Test mathematical verification
-test-mathematical:
-    @echo "🔢 Testing mathematical verification..."
-    LIBCLANG_PATH=/opt/homebrew/opt/llvm/lib \
-    Z3_SYS_Z3_HEADER=/opt/homebrew/include/z3.h \
-    C_INCLUDE_PATH=/opt/homebrew/include \
-    LIBRARY_PATH=/opt/homebrew/lib \
-    PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig \
-    cargo test --lib mathematical_evaluator -- --nocapture
-
-# Test semantic verification
-test-semantic:
-    @echo "🧠 Testing semantic verification..."
-    LIBCLANG_PATH=/opt/homebrew/opt/llvm/lib \
-    Z3_SYS_Z3_HEADER=/opt/homebrew/include/z3.h \
-    C_INCLUDE_PATH=/opt/homebrew/include \
-    LIBRARY_PATH=/opt/homebrew/lib \
-    PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig \
-    cargo test --lib semantic_z3_verifier -- --nocapture
+    cargo test -p aisp-core --lib rule_verification -- --nocapture
 
 # ═══ DOCUMENT VALIDATION ═══
 
@@ -166,7 +146,7 @@ verify-pipeline: setup-formal fix-compilation check-formal test-formal create-re
 # ═══ DEVELOPMENT WORKFLOWS ═══
 
 # Quick formal development cycle
-dev-formal: fix-compilation check-formal test-mathematical
+dev-formal: fix-compilation check-formal test-formal
     @echo "✅ Quick formal development cycle complete"
 
 # Continuous verification monitoring
@@ -203,17 +183,4 @@ debug-formal:
     @echo "  Target: $(rustc --print target-triple)"
     @echo ""
     @echo "Test Status:"
-    @cargo test --lib z3_verification::tests::test_z3_availability --features z3-verification 2>&1 | head -10 || echo "Test failed"
-
-# Show formal verification statistics
-stats-formal:
-    @echo "📊 Formal Verification Statistics"
-    @echo "══════════════════════════════════"
-    @echo "Z3 Integration Files:"
-    find core/crates/aisp-core/src -name "*z3*" | wc -l
-    @echo "Mathematical Verification Files:"
-    find core/crates/aisp-core/src -name "*mathematical*" -o -name "*theorem*" -o -name "*proof*" | wc -l
-    @echo "Semantic Verification Files:"
-    find core/crates/aisp-core/src -name "*semantic*" | wc -l
-    @echo "Test Coverage:"
-    find core/crates/aisp-core/tests -name "*formal*" -o -name "*verification*" | wc -l
+    @cargo test -p aisp-core --lib rule_verification 2>&1 | head -10 || echo "Test failed"

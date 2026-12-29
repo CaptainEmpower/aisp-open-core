@@ -29,6 +29,17 @@ impl CanonicalAispBlock {
         }
     }
 
+    /// Number of statements read from the source
+    pub fn statement_count(&self) -> usize {
+        match self {
+            CanonicalAispBlock::Meta(b) => b.raw_entries.len(),
+            CanonicalAispBlock::Types(b) => b.raw_definitions.len(),
+            CanonicalAispBlock::Rules(b) => b.raw_rules.len(),
+            CanonicalAispBlock::Functions(b) => b.raw_functions.len(),
+            CanonicalAispBlock::Evidence(b) => b.raw_evidence.len(),
+        }
+    }
+
     /// Get block as meta block if applicable
     pub fn as_meta(&self) -> Option<&MetaBlock> {
         match self {
