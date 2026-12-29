@@ -68,7 +68,6 @@ just test-adversarial       # Run adversarial resistance tests
 - Validator instantiation and configuration
 - File validation with test fixtures
 - Error handling with invalid inputs
-- Phase 2 module accessibility
 - Performance baselines
 - Memory safety and resource cleanup
 - Concurrent access safety

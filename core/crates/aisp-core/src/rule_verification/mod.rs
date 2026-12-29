@@ -142,15 +142,14 @@ fn verify_rule(
     (outcome, Some(query.smt))
 }
 
-/// The most memory Z3 may use, in megabytes. A query that needs more is unknown.
+/// Limit the memory Z3 may use, in megabytes. A query that needs more is unknown.
+///
+/// Z3 has one limit for the whole process: it covers all threads together, and any
+/// other use of Z3. So this crate never sets it by itself; an application that reads
+/// documents it does not trust should, once, before the first verification.
 #[cfg(feature = "z3-verification")]
-const MEMORY_LIMIT_MB: u32 = 1024;
-
-/// Z3 has one memory limit for the whole process, so it is set once.
-#[cfg(feature = "z3-verification")]
-fn limit_memory() {
-    static LIMIT: std::sync::Once = std::sync::Once::new();
-    LIMIT.call_once(|| z3::set_global_param("memory_max_size", &MEMORY_LIMIT_MB.to_string()));
+pub fn limit_solver_memory(megabytes: u32) {
+    z3::set_global_param("memory_max_size", &megabytes.to_string());
 }
 
 #[cfg(feature = "z3-verification")]
@@ -158,7 +157,6 @@ fn check(query: &encode::Query, budget: Duration) -> RuleOutcome {
     use z3::{Params, SatResult, Solver};
 
     let solver = Solver::new();
-    limit_memory();
     let mut params = Params::new();
     // Z3 reads 2^32-1 as "no timeout", so stay below it.
     let ms = budget.as_millis().clamp(1, u32::MAX as u128 - 1) as u32;

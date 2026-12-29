@@ -8,15 +8,23 @@
 //! Precedence follows `Prec` in the specification (`⟦Σ:Grammar⟧`):
 //! `λ∀∃ < →⇒↔ < ∨ < ∧ < ¬ < ≡∈⊆ < ⊕ < × < ∘ < .`
 
+use self::levels::Levels;
 use super::notation::{tokenize, Kind, Token};
 use crate::ast::canonical::{
     BasicType, BinaryOperator, ConstantValue, LambdaExpression, LogicalExpression, LogicalRule,
     Parameter, Quantifier, QuantifierKind, TemporalOperator, TypeExpression, UnaryOperator,
 };
+use std::collections::HashSet;
 
-/// Bound on nesting and on the length of an operator chain, each of which is a
-/// stack frame here and in whatever later walks or drops the tree.
+mod levels;
+
+/// Bound on nesting, each level of which is some stack frames here.
 const MAX_DEPTH: usize = 100;
+
+/// Bound on the depth of a model, which grows with both nesting and the length of
+/// operator chains. `serde_json` reads 128 levels, some of which are the document's
+/// and some may be those of a value that holds it.
+const MAX_LEVELS: usize = 100;
 
 /// Model `Name≜type`.
 pub(super) fn type_definition(statement: &str) -> Option<(String, TypeExpression)> {
@@ -30,17 +38,24 @@ pub(super) fn type_definition(statement: &str) -> Option<(String, TypeExpression
     })
 }
 
-/// Model `name≜λ(params).body`, or `name≜other` for a name or number.
+/// Model `name≜λ(params).body`, or `name≜other` for a name, constant or power.
 pub(super) fn function_definition(statement: &str) -> Option<(String, LambdaExpression)> {
     whole(statement, |m| {
         let name = m.defined_name()?;
         if m.kind() == Some(Kind::Lambda) {
             return Some((name, m.lambda()?));
         }
-        let body = match m.number() {
-            Some(n) => LogicalExpression::Constant(ConstantValue::Number(n)),
-            None => LogicalExpression::Variable(m.name()?),
-        };
+        if !matches!(m.kind(), Some(Kind::Name | Kind::Literal)) {
+            return None;
+        }
+        let body = m.primary()?;
+        let is_text = matches!(
+            body,
+            LogicalExpression::Constant(ConstantValue::String(_)) | LogicalExpression::Case(_)
+        );
+        if is_text {
+            return None;
+        }
         let lambda = LambdaExpression {
             parameters: Vec::new(),
             body,
@@ -80,8 +95,8 @@ pub(super) fn expression(text: &str) -> Option<LogicalExpression> {
     whole(text, |m| m.expression())
 }
 
-/// The result of `read`, if it reads all of `text`.
-fn whole<T>(text: &str, read: impl FnOnce(&mut Model) -> Option<T>) -> Option<T> {
+/// The result of `read`, if it reads all of `text` and is not too deep.
+fn whole<T: Levels>(text: &str, read: impl FnOnce(&mut Model) -> Option<T>) -> Option<T> {
     let mut model = Model {
         text,
         tokens: tokenize(text, 0),
@@ -92,7 +107,7 @@ fn whole<T>(text: &str, read: impl FnOnce(&mut Model) -> Option<T>) -> Option<T>
     while model.kind() == Some(Kind::Semicolon) {
         model.next += 1;
     }
-    model.kind().is_none().then_some(value)
+    (model.kind().is_none() && value.levels() <= MAX_LEVELS).then_some(value)
 }
 
 fn binary(op: BinaryOperator, l: LogicalExpression, r: LogicalExpression) -> LogicalExpression {
@@ -110,27 +125,42 @@ fn unary(op: UnaryOperator, operand: LogicalExpression) -> LogicalExpression {
     }
 }
 
-/// `x²` as `x` and `2`, `ℝⁿ` as `ℝ` and `n`. Other marks belong to the name.
-fn split_exponent(name: &str) -> (&str, Option<LogicalExpression>) {
+/// `x²` as `x` and `2`, `ℝⁿ` as `ℝ` and `n`. Other marks belong to the name, as in
+/// `ℝ⁺`, but `x⁻¹` and `xⁿ²` have an exponent that is not modelled.
+fn split_exponent(name: &str) -> Option<(&str, Option<LogicalExpression>)> {
     const DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
     let digit = |c: char| DIGITS.iter().position(|d| *d == c);
+    let is_part = |c: char| digit(c).is_some() || matches!(c, '⁺' | '⁻' | 'ⁿ');
     if let Some(base) = name.strip_suffix('ⁿ') {
-        return (base, Some(LogicalExpression::Variable("n".to_string())));
+        let exponent = LogicalExpression::Variable("n".to_string());
+        return (!base.ends_with(is_part)).then_some((base, Some(exponent)));
     }
     let base = name.trim_end_matches(|c| digit(c).is_some());
     if base.len() == name.len() {
-        return (name, None);
+        return Some((name, None));
+    }
+    if base.ends_with(is_part) {
+        return None;
     }
     let value = name[base.len()..]
         .chars()
         .filter_map(digit)
         .fold(0.0, |n, d| n * 10.0 + d as f64);
     let exponent = LogicalExpression::Constant(ConstantValue::Number(value));
-    (base, Some(exponent))
+    Some((base, Some(exponent)))
 }
 
+fn to_power(base: LogicalExpression, exponent: Option<LogicalExpression>) -> LogicalExpression {
+    match exponent {
+        Some(e) => binary(BinaryOperator::Power, base, e),
+        None => base,
+    }
+}
+
+/// From 2⁵³ on, `f64` cannot tell every integer from its neighbours.
 fn parse_number(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|n: &f64| n.is_finite())
+    const LIMIT: f64 = 9_007_199_254_740_992.0;
+    text.parse().ok().filter(|n: &f64| n.abs() < LIMIT)
 }
 
 struct Model<'a> {
@@ -260,14 +290,21 @@ impl<'a> Model<'a> {
     ) -> Option<LogicalExpression> {
         let mut left = operand(self)?;
         let mut group = None;
-        let mut length = 0;
+        let mut depth = 0;
         while let Some((op, in_group)) = operator(self.text_at(self.next)) {
             self.next += 1;
-            length += 1;
-            if length > MAX_DEPTH || *group.get_or_insert(in_group) != in_group {
+            if *group.get_or_insert(in_group) != in_group {
                 return None;
             }
-            left = binary(op, left, operand(self)?);
+            if depth == 0 {
+                depth = left.levels();
+            }
+            let right = operand(self)?;
+            depth = 2 + depth.max(right.levels());
+            if depth > MAX_LEVELS {
+                return None;
+            }
+            left = binary(op, left, right);
         }
         Some(left)
     }
@@ -380,15 +417,16 @@ impl<'a> Model<'a> {
     /// Calls, indexes, fields and exponents, which touch what they apply to.
     fn postfixed(&mut self) -> Option<LogicalExpression> {
         let mut value = self.primary()?;
-        let mut length = 0;
+        let mut depth = 0;
         while self.touches() {
-            length += 1;
-            if length > MAX_DEPTH {
+            // Each adds two levels to what it applies to.
+            depth = 2 + if depth == 0 { value.levels() } else { depth };
+            if depth > MAX_LEVELS {
                 return None;
             }
             match self.kind() {
                 Some(Kind::Postfix) => {
-                    let ("", Some(exponent)) = split_exponent(self.text_at(self.next)) else {
+                    let ("", Some(exponent)) = split_exponent(self.text_at(self.next))? else {
                         return None;
                     };
                     self.next += 1;
@@ -426,10 +464,16 @@ impl<'a> Model<'a> {
                     if !self.touches() {
                         return None;
                     }
-                    value = LogicalExpression::Field {
+                    let name = self.name()?;
+                    let (field, exponent) = split_exponent(&name)?;
+                    if field.is_empty() {
+                        return None;
+                    }
+                    let field = LogicalExpression::Field {
                         record: Box::new(value),
-                        field: self.name()?,
+                        field: field.to_string(),
                     };
+                    value = to_power(field, exponent);
                 }
                 _ => break,
             }
@@ -452,13 +496,9 @@ impl<'a> Model<'a> {
                 let value = match quoted {
                     Some(content) => ConstantValue::String(content.to_string()),
                     None => {
-                        let (number, exponent) = split_exponent(text);
+                        let (number, exponent) = split_exponent(text)?;
                         let number = ConstantValue::Number(parse_number(number)?);
-                        let number = LogicalExpression::Constant(number);
-                        return Some(match exponent {
-                            Some(e) => binary(BinaryOperator::Power, number, e),
-                            None => number,
-                        });
+                        return Some(to_power(LogicalExpression::Constant(number), exponent));
                     }
                 };
                 Some(LogicalExpression::Constant(value))
@@ -472,15 +512,12 @@ impl<'a> Model<'a> {
                     Some(LogicalExpression::Case(branches))
                 }
                 _ => {
-                    let (base, exponent) = split_exponent(text);
+                    let (base, exponent) = split_exponent(text)?;
                     if base.is_empty() {
                         return None;
                     }
                     let variable = LogicalExpression::Variable(base.to_string());
-                    Some(match exponent {
-                        Some(e) => binary(BinaryOperator::Power, variable, e),
-                        None => variable,
-                    })
+                    Some(to_power(variable, exponent))
                 }
             },
             Kind::Open('(') => {
@@ -549,6 +586,7 @@ impl<'a> Model<'a> {
     fn lambda(&mut self) -> Option<LambdaExpression> {
         self.next += 1;
         let mut parameters: Vec<Parameter> = Vec::new();
+        let mut names = HashSet::new();
         let brackets = self.eat(&["("]);
         while self.kind() == Some(Kind::Name) {
             let name = self.name()?;
@@ -556,7 +594,7 @@ impl<'a> Model<'a> {
                 true => Some(self.type_expression()?),
                 false => None,
             };
-            if name != "_" && parameters.iter().any(|p| p.name == name) {
+            if name != "_" && !names.insert(name.clone()) {
                 return None;
             }
             parameters.push(Parameter {
@@ -600,8 +638,19 @@ impl<'a> Model<'a> {
                 self.next += 1;
                 self.domain()?;
             } else if self.eat(&[":"]) {
-                let is_type = self.type_atom().is_some()
-                    && ["→", ".", ","].contains(&self.text_at(self.next));
+                let domain = self.type_atom();
+                let is_type =
+                    domain.is_some() && ["→", ".", ","].contains(&self.text_at(self.next));
+                let is_name = matches!(domain, Some(TypeExpression::Basic(BasicType::Custom(_))));
+                if is_type && is_name && first == 0 && self.is_field() {
+                    // `∀p:r.id(p)`: `id` of the record `r`, or a claim for each `p` in
+                    // `r`? In `∀x:T.x≡x`, what follows the dot can only be the variable,
+                    // and in `∀u:U,r:R.p`, the type of `u` shows that `R` is one.
+                    let after = self.text_at(self.next + 1);
+                    if !bound.iter().any(|b| b.0 == after) {
+                        return None;
+                    }
+                }
                 if !is_type {
                     self.next = start;
                     break;
@@ -644,6 +693,19 @@ impl<'a> Model<'a> {
             };
         }
         Some(body)
+    }
+
+    /// Whether `.name` comes next, touching what it follows.
+    fn is_field(&self) -> bool {
+        let is_joined = |i: usize| {
+            self.tokens
+                .get(i)
+                .is_some_and(|t| t.span.start == self.tokens[i - 1].span.end)
+        };
+        self.text_at(self.next) == "."
+            && self.kind_at(self.next + 1) == Some(Kind::Name)
+            && is_joined(self.next)
+            && is_joined(self.next + 1)
     }
 
     /// What follows `∈` in a binder: a type or a set.
@@ -737,11 +799,18 @@ impl<'a> Model<'a> {
                     m.next = start;
                     return m.record("}");
                 }
-                // `{T}` is a set of `T`, `{a,b}` lists its values.
+                // `{ℕ}` is a set of numbers, `{a}` and `{a,b}` list their values.
                 if m.kind_at(m.next + 1) == Some(Kind::Close('}')) && m.kind() == Some(Kind::Name) {
-                    let element = m.type_expression()?;
-                    m.next += 1;
-                    return Some(TypeExpression::Set(Box::new(element)));
+                    let start = m.next;
+                    let element = m.named_type();
+                    m.next = start;
+                    if let Some(TypeExpression::Basic(basic)) = element {
+                        if !matches!(basic, BasicType::Custom(_)) {
+                            m.next += 2;
+                            let element = Box::new(TypeExpression::Basic(basic));
+                            return Some(TypeExpression::Set(element));
+                        }
+                    }
                 }
                 Some(TypeExpression::Enumeration(m.list("}", Self::value)?))
             }
@@ -786,8 +855,9 @@ impl<'a> Model<'a> {
             m.expect(":")?;
             Some((name, m.type_expression()?))
         })?;
-        let repeats = |i: usize| fields[..i].iter().any(|f| f.0 == fields[i].0);
-        (!(1..fields.len()).any(repeats)).then_some(TypeExpression::Record(fields))
+        let mut names = HashSet::new();
+        let is_distinct = fields.iter().all(|(name, _)| names.insert(name.as_str()));
+        is_distinct.then_some(TypeExpression::Record(fields))
     }
 
     /// A value of an enumeration: a name, a literal or a symbol.
@@ -825,7 +895,7 @@ impl<'a> Model<'a> {
             "Symbol" => BasicType::Symbol,
             "ℝⁿ" => BasicType::RealVector,
             _ => {
-                let (base, exponent) = split_exponent(&name);
+                let (base, exponent) = split_exponent(&name)?;
                 match exponent {
                     Some(exponent) if base == "ℝ" => vector_space(exponent)?,
                     // `ℝ⁺` and `𝔹⁸`: a part or a power of a type, not a type's name.
@@ -835,13 +905,14 @@ impl<'a> Model<'a> {
             }
         };
         if basic == BasicType::Real && self.eat(&["^"]) {
-            let dimension = self.primary()?;
-            let is_n = matches!(&dimension, LogicalExpression::Variable(v) if v == "n");
-            return Some(TypeExpression::Basic(if is_n {
-                BasicType::RealVector
-            } else {
-                vector_space(dimension)?
-            }));
+            // Not any expression: a caller may read a type twice, and one that holds
+            // an expression that holds a type would take exponential time.
+            if self.eat(&["n"]) {
+                return Some(TypeExpression::Basic(BasicType::RealVector));
+            }
+            let dimension = ConstantValue::Number(self.number()?);
+            let space = vector_space(LogicalExpression::Constant(dimension))?;
+            return Some(TypeExpression::Basic(space));
         }
         let named = TypeExpression::Basic(basic);
         if !self.touches() {

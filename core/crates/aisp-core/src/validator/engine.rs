@@ -23,6 +23,8 @@ struct ParsedDocument {
     errors: Vec<String>,
     /// Why nothing is known about a block whose claims are not checked
     unchecked_block: Option<String>,
+    /// Statements the parser left out
+    unread_statements: usize,
 }
 
 /// Main AISP validator engine
@@ -96,6 +98,7 @@ impl AispValidator {
             warnings: mut all_warnings,
             errors: parse_errors,
             unchecked_block,
+            unread_statements,
         } = match self.parse_document(source, document_size) {
             Ok(result) => result,
             Err(validation_result) => return validation_result,
@@ -150,7 +153,7 @@ impl AispValidator {
             )
         });
 
-        let ambiguity = ambiguity(&document, parse_errors.len());
+        let ambiguity = ambiguity(&document, unread_statements);
         let mut result = ValidationResult::read(
             Density::of(source),
             self.config.require_density,
@@ -269,6 +272,7 @@ impl AispValidator {
             }
         };
         let parse_time = parse_start.elapsed();
+        let unread_statements = parse_result.unread_statements;
 
         let unchecked_block = parse_result
             .warnings
@@ -309,6 +313,7 @@ impl AispValidator {
             warnings: all_warnings,
             errors: parse_errors,
             unchecked_block,
+            unread_statements,
         })
     }
 }
@@ -404,5 +409,27 @@ test_function ≜ λx.x + 1
         let result = validator.validate(source);
         assert!(!result.valid);
         assert!(result.error_message().is_some());
+    }
+
+    #[test]
+    fn density_is_required_unless_it_is_turned_off() {
+        let sparse = "𝔸5.1.t@2026-01-01\n⟦Γ:Rules⟧{\n  ∀x∈ℕ:x≥0\n}\n";
+        let mut config = ValidationConfig::default();
+        let result = AispValidator::with_config(config.clone()).validate(sparse);
+        assert!(!result.valid && result.delta < 0.2, "{result:?}");
+        config.require_density = false;
+        let result = AispValidator::with_config(config).validate(sparse);
+        assert!(result.valid, "{:?}", result.error);
+    }
+
+    #[test]
+    fn ambiguity_is_the_share_of_unread_statements() {
+        let ambiguity = |rules: &str| {
+            let text = format!("𝔸5.1.t@2026-01-01\n⟦Γ:Rules⟧{{\n{rules}");
+            AispValidator::new().validate(&text).ambiguity
+        };
+        assert_eq!(ambiguity("a≡a\nb≡b\nc≡c\n}"), 0.0);
+        assert_eq!(ambiguity("a≡a\nb≡b\nc≡c\n"), 0.0);
+        assert_eq!(ambiguity("a≡a\nb≡≡b\nc≡c\nd≡d\n}"), 0.25);
     }
 }

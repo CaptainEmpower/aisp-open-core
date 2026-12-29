@@ -51,6 +51,8 @@ pub(super) struct Block {
     pub span: Range<usize>,
     pub statements: Vec<Statement>,
     pub errors: Vec<NotationError>,
+    /// How many statements were left out for an error.
+    pub unread: usize,
 }
 
 /// What follows a document's header.
@@ -61,6 +63,8 @@ pub(super) struct Body {
     pub blocks: Vec<Block>,
     /// Errors outside blocks.
     pub errors: Vec<NotationError>,
+    /// How many statements outside blocks were left out.
+    pub unread: usize,
 }
 
 /// Read `source` from byte `start`, the end of the header.
@@ -79,11 +83,15 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
             let first = reader.next;
             match reader.statement() {
                 Ok(statement) if body.blocks.is_empty() => body.preamble.push(statement),
-                Ok(_) => body.errors.push(NotationError {
-                    at,
-                    message: "text outside any block".to_string(),
-                }),
+                Ok(_) => {
+                    body.unread += 1;
+                    body.errors.push(NotationError {
+                        at,
+                        message: "text outside any block".to_string(),
+                    });
+                }
                 Err(e) => {
+                    body.unread += 1;
                     body.errors.push(e);
                     reader.skip_statement(first);
                     // A closing bracket that closes nothing
@@ -775,6 +783,7 @@ impl<'a> Reader<'a> {
             span: start..start,
             statements: Vec::new(),
             errors: Vec::new(),
+            unread: 0,
         };
         if self.kind() != Some(Kind::Close('⟧')) {
             block.errors.push(self.expected("'⟧'"));
@@ -830,6 +839,7 @@ impl<'a> Reader<'a> {
                         Ok(statement) => block.statements.push(statement),
                         Err(e) => {
                             block.errors.push(e);
+                            block.unread += 1;
                             self.skip_statement(start);
                         }
                     }

@@ -78,8 +78,10 @@ division, record, enum or refinement types, or `if … then … else` are report
 unknown, never as proved. Subtraction on `ℕ` is integer subtraction (`2-3` is `-1`,
 not `0`), so check that this is the meaning you intend. Each rule has a time limit, which
 Z3 enforces itself and can overrun by several seconds or more on some non-linear
-rules, such as `(x*x)%4`, and on constants thousands of digits long. Z3 may use at most
-1 GB of memory; a rule that needs more is unknown.
+rules, such as `(x*x)%4`, and on constants thousands of digits long. The CLI
+limits Z3 to 1 GB of memory; a rule that needs more is unknown. The library leaves the
+limit, which holds for a whole process, to the application: call
+`rule_verification::limit_solver_memory`.
 
 [`evidence/camel-lemmas`](evidence/camel-lemmas/README.md) holds lemmas with known
 answers, and CI requires the right verdict on all of them.
@@ -94,7 +96,7 @@ a document looks, **not whether it is true or consistent**: a document whose rul
 contradict each other can be Platinum. Only the formal level checks the rules.
 
 `pure_density` is the share of symbols among the tokens, which is how the specification
-defines δ. It is reported but does not set the tier, because the specification itself
+defines δ. It is in the JSON output but does not set the tier, because the specification itself
 would score below 0.20 on it.
 
 ---

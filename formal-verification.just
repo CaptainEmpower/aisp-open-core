@@ -152,7 +152,7 @@ dev-formal: fix-compilation check-formal test-formal
 # Continuous verification monitoring
 watch-formal:
     @echo "👀 Watching for formal verification changes..."
-    cargo watch -x "test --lib z3_verification::tests" -x "test --lib mathematical_evaluator"
+    cargo watch -x "test -p aisp-core --lib rule_verification"
 
 # ═══ PRODUCTION WORKFLOWS ═══
 

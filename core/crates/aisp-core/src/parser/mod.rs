@@ -1,5 +1,4 @@
 // Parser module for security-hardened AISP parsing
-// Implements ADR-022: Pest Parser Migration for Robustness
 // Extended by ADR-023: Multi-Format Parser Architecture
 // Consolidated SRP-compliant parser architecture with multi-format support
 

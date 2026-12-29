@@ -88,6 +88,9 @@ pub struct ParseResult {
     pub recovery_applied: bool,
     pub partial_success: bool,
     pub security_issues: Vec<SecurityIssue>,
+    /// How many statements were left out for an error. A missing bracket is an
+    /// error too, but leaves none out.
+    pub unread_statements: usize,
 }
 
 impl Default for ParseResult {
@@ -106,6 +109,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            unread_statements: 0,
         }
     }
 
@@ -118,6 +122,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            unread_statements: 0,
         }
     }
 
@@ -130,6 +135,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            unread_statements: 0,
         }
     }
 
@@ -365,6 +371,7 @@ impl RobustAispParser {
                     recovery_applied: false,
                     partial_success: false,
                     security_issues: vec![security_issue],
+                    unread_statements: 0,
                 };
             }
         }
@@ -405,6 +412,7 @@ impl RobustAispParser {
         };
 
         let mut found = body.errors;
+        let mut unread = body.unread;
         let mut claims = Vec::new();
         for statement in body.preamble {
             if statement.is_claim {
@@ -412,6 +420,7 @@ impl RobustAispParser {
             }
             if let Err(e) = add_declaration(&mut document.metadata, &statement) {
                 found.push(e);
+                unread += 1;
             }
         }
         let mut evidence_seen = false;
@@ -424,6 +433,7 @@ impl RobustAispParser {
         let mut used = String::new();
         for block in body.blocks {
             found.extend(block.errors);
+            unread += block.unread;
             let category = block.name.split(':').next().unwrap_or_default();
             // A second one would leave open which δ and τ the document claims.
             if category == "Ε" && std::mem::replace(&mut evidence_seen, true) {
@@ -431,6 +441,7 @@ impl RobustAispParser {
                     at: block.span.start,
                     message: "a document has one ⟦Ε⟧ block, and this is another".to_string(),
                 });
+                unread += block.statements.len();
                 continue;
             }
             match category {
@@ -466,10 +477,13 @@ impl RobustAispParser {
                 "ℭ" | "ℜ" | "Θ" | "ℑ" | "Δ" | "Ι" | "Π" | "Τ" => {
                     not_checked.push((block.span.start, block.name))
                 }
-                _ => found.push(NotationError {
-                    at: block.span.start,
-                    message: format!("⟦{}⟧ is not an AISP block", block.name),
-                }),
+                _ => {
+                    unread += block.statements.len();
+                    found.push(NotationError {
+                        at: block.span.start,
+                        message: format!("⟦{}⟧ is not an AISP block", block.name),
+                    });
+                }
             }
         }
         for (blocks, warning_type, status) in [
@@ -580,6 +594,7 @@ impl RobustAispParser {
             recovery_applied: recovered,
             partial_success: recovered && has_content,
             security_issues: Vec::new(),
+            unread_statements: unread,
         }
     }
 
@@ -1213,5 +1228,54 @@ mod tests {
 
         let success_result = ParseResult::success(doc);
         assert!(success_result.is_success());
+    }
+
+    const FULL: &str = "𝔸5.1.full@2026-01-01\nγ≔test\n⟦Ω:Meta⟧{\n  d≜\"t\"\n}\n\
+        ⟦Σ:Types⟧{\n  T≜ℕ\n}\n⟦Γ:Rules⟧{\n  ∀x∈T:x≥0\n  a∪b∩c\n}\n\
+        ⟦Λ:Funcs⟧{\n  f≜λx.x\n}\n⟦Ε⟧⟨δ≜0.8;φ≜100;τ≜◊⁺⁺⟩\n";
+
+    #[test]
+    fn modelling_a_document_again_changes_nothing() {
+        let document = RobustAispParser::new().parse(FULL).document.unwrap();
+        let mut again = document.clone();
+        again.parse_structured_data();
+        assert_eq!(again, document);
+        let json = serde_json::to_string(&document).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AispDocument>(&json).unwrap(),
+            document
+        );
+    }
+
+    #[test]
+    fn statements_left_out_are_counted() {
+        let count = |text: &str| RobustAispParser::new().parse(text).unread_statements;
+        assert_eq!(count(FULL), 0);
+        assert_eq!(count(FULL.trim_end().trim_end_matches('⟩')), 0);
+        assert_eq!(count(&FULL.replace("T≜ℕ", "T≜≜ℕ")), 1);
+        assert_eq!(count(&FULL.replace("⟦Σ:", "⟦Q:")), 1);
+        assert_eq!(count(&FULL.replace("γ≔test", "γ")), 1);
+        assert_eq!(count(&format!("{FULL}⟦Ε⟧⟨δ≜0.8;φ≜100⟩\n")), 2);
+        assert_eq!(count(&format!("{FULL}x≡x\n")), 1);
+    }
+
+    #[test]
+    fn a_header_is_read_in_all_its_forms() {
+        let (end, header) = parse_header("// a\n𝔸 // b\n5.1 .x-1.y\n;; c\n@ 2026-01-02 z").unwrap();
+        assert_eq!(header.version, "5.1");
+        assert_eq!(header.name, "x-1.y");
+        assert_eq!(header.date, "2026-01-02");
+        assert!(end > 0);
+        for text in [
+            "𝔸5.1.a@2026-1-02",
+            "𝔸5.1.a@2026/01/02",
+            "𝔸5.1.a@20260102ab",
+            "𝔸5.1.@2026-01-02",
+            "𝔸5.a@2026-01-02",
+            "𝔸5.1.a",
+            "5.1.a@2026-01-02",
+        ] {
+            assert!(parse_header(text).is_none(), "{text}");
+        }
     }
 }

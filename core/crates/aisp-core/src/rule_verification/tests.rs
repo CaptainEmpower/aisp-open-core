@@ -376,8 +376,9 @@ fn set_counterexamples_show_only_the_rule_variables() {
 
 #[cfg(feature = "z3-verification")]
 #[test]
-fn z3_runs_under_a_memory_limit() {
-    outcome("0≡0");
+fn a_memory_limit_is_the_applications_to_set() {
+    limit_solver_memory(2048);
+    assert_eq!(outcome("0≡0"), RuleOutcome::Proved);
     let limit = z3::get_global_param("memory_max_size");
-    assert_eq!(limit, Some(MEMORY_LIMIT_MB.to_string()));
+    assert_eq!(limit.as_deref(), Some("2048"));
 }

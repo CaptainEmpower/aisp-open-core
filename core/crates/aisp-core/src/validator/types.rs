@@ -33,7 +33,8 @@ pub struct ValidationConfig {
     /// and every `⟦Γ⟧` rule was proved. A refuted rule fails the document in either mode.
     pub strict_formal_verification: bool,
     /// Accept a document even if the parser had to drop part of it; the result then
-    /// describes only what was read, and `parse_errors` lists the rest. Off by default.
+    /// describes only what was read, and `parse_errors` lists the rest. The densities and
+    /// the tier are measures of the whole text all the same. Off by default.
     /// Strict formal verification rejects such a document regardless.
     pub allow_partial_parse: bool,
 }

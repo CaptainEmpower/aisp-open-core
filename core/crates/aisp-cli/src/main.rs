@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "aisp")]
@@ -50,7 +49,8 @@ struct Cli {
     strict: bool,
 
     /// Accept documents that could only be parsed in part (dropped content is
-    /// still listed as warnings). The formal level rejects them regardless
+    /// still listed as warnings, and δ still measures the whole text). The formal
+    /// level rejects them regardless
     #[arg(long = "allow-partial")]
     allow_partial: bool,
 
@@ -165,6 +165,7 @@ struct CliValidationResult {
     tier_symbol: String,
     tier_value: u8,
     delta: f64,
+    pure_density: f64,
     ambiguity: f64,
     document_size: usize,
     parse_time_ms: Option<u64>,
@@ -245,6 +246,8 @@ impl FormalSummary {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    #[cfg(feature = "z3-verification")]
+    aisp_core::rule_verification::limit_solver_memory(1024);
 
     if cli.output.is_some() && matches!(cli.format, OutputFormat::Human | OutputFormat::Detailed) {
         bail!("--output needs --format json or --format minimal");
@@ -372,13 +375,14 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
     config.include_ast = cli.include_ast;
 
     // Set validation level
-    config.require_density = !matches!(cli.level, ValidationLevel::Syntax);
     config.enable_formal_verification = matches!(cli.level, ValidationLevel::Formal);
     #[cfg(feature = "z3-verification")]
     {
         config.enable_formal_verification |= cli.formal_verification;
-        config.z3_timeout = Duration::from_secs(cli.z3_timeout);
+        config.z3_timeout = std::time::Duration::from_secs(cli.z3_timeout);
     }
+    config.require_density =
+        config.enable_formal_verification || !matches!(cli.level, ValidationLevel::Syntax);
 
     let validator = AispValidator::with_config(config);
     let validation_result = validator.validate(&source);
@@ -391,6 +395,7 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
         tier_symbol: validation_result.tier_symbol.clone(),
         tier_value: validation_result.tier_value,
         delta: validation_result.delta,
+        pure_density: validation_result.pure_density,
         ambiguity: validation_result.ambiguity,
         document_size: validation_result.document_size,
         parse_time_ms: validation_result.parse_time.map(|d| d.as_millis() as u64),

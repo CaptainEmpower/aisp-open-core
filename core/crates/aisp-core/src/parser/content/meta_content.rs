@@ -27,7 +27,10 @@ impl MetaContentParser {
 
     /// Parse meta value with type inference
     pub fn parse_meta_value(value_text: &str) -> MetaValue {
-        // Remove quotes if present
+        let quoted = value_text
+            .strip_prefix('"')
+            .and_then(|t| t.strip_suffix('"'))
+            .filter(|t| !t.contains('"'));
         let value_text = value_text.trim_matches('"');
 
         // Try parsing as number first
@@ -40,6 +43,11 @@ impl MetaContentParser {
             "true" => return MetaValue::Boolean(true),
             "false" => return MetaValue::Boolean(false),
             _ => {}
+        }
+
+        // What is quoted is text, whatever it looks like.
+        if let Some(text) = quoted {
+            return MetaValue::String(text.to_string());
         }
 
         // Check for logical expressions (contains logical operators)
@@ -140,6 +148,24 @@ mod tests {
                 "Vision".to_string(),
                 MetaValue::String("Test document".to_string())
             ))
+        );
+    }
+
+    #[test]
+    fn only_unquoted_values_are_formulas() {
+        for text in ["b∧c", "x ⇒ y", "[a,b]"] {
+            assert_eq!(
+                MetaContentParser::parse_meta_value(&format!("\"{text}\"")),
+                MetaValue::String(text.to_string())
+            );
+        }
+        let value = MetaContentParser::parse_meta_value("b∧c");
+        assert!(
+            matches!(
+                &value,
+                MetaValue::Constraint(LogicalExpression::Binary { .. })
+            ),
+            "{value:?}"
         );
     }
 

@@ -79,6 +79,9 @@ fn operators_bind_as_the_specification_says() {
         ("2*-x", "Multiply(2,Negate(x))"),
         ("a⊇b", "Subset(b,a)"),
         ("x∉S", "Not(In(x,S))"),
+        ("a%b", "Modulo(a,b)"),
+        ("○a", "Next(a)"),
+        ("v.x²+(v.y)²", "Add(Power(v.x,2),Power(v.y,2))"),
         ("h⊕l⊕s", "DirectSum(DirectSum(h,l),s)"),
     ] {
         reads(text, tree);
@@ -165,6 +168,7 @@ fn deep_and_long_input_is_left_out() {
         "¬".repeat(5_000) + "x",
         "-".repeat(5_000) + "x",
         "x".to_string() + &"+x".repeat(5_000),
+        "x".to_string() + &"+x".repeat(60),
         "x".to_string() + &"⇒x".repeat(5_000),
         "x".to_string() + &"^x".repeat(5_000),
         "f".to_string() + &"(x)".repeat(5_000),
@@ -318,8 +322,26 @@ fn functions_keep_their_parameters_and_body() {
     let (_, alias) = function_definition("f≜g").unwrap();
     assert_eq!((alias.parameters.len(), show(&alias.body)), (0, "g".into()));
 
+    for (text, body) in [
+        ("⊤", "true"),
+        ("∅", "Set()"),
+        ("r²", "Power(r,2)"),
+        ("7", "7"),
+    ] {
+        let (_, constant) = function_definition(&format!("f≜{text}")).unwrap();
+        assert_eq!(show(&constant.body), body, "{text}");
+    }
+
     // Text, or a claim, is not a function.
-    for text in ["f≜\"proven\"", "f≜λx", "f≜λx.x ⊢x", "f≜1=2", "f(x)≜x"] {
+    for text in [
+        "f≜\"proven\"",
+        "f≜λx",
+        "f≜λx.x ⊢x",
+        "f≜1=2",
+        "f≜(1=2)",
+        "f≜case[a→b]",
+        "f(x)≜x",
+    ] {
         assert_eq!(function_definition(text), None, "{text}");
     }
 }
@@ -337,4 +359,126 @@ fn a_rule_keeps_its_first_quantifier_apart() {
     let model = rule("limit≜a∧b").unwrap();
     assert_eq!(show(&model.expression), "Definition(limit,And(a,b))");
     assert!(model.quantifier.is_none());
+}
+
+#[test]
+fn what_has_two_readings_or_an_inexact_one_is_left_out() {
+    for text in [
+        "x⁻¹",
+        "f⁻¹(x)",
+        "xⁿ⁻¹",
+        "x²ⁿ",
+        "v.x⁻¹",
+        "9007199254740993", // 2⁵³+1, which `f64` rounds
+        "∀p:ℋ.id(p)≡SHA256(𝒩(p))",
+        "∀x:cfg.ready→safe",
+    ] {
+        assert_eq!(expression(text), None, "{text}");
+    }
+    reads("9007199254740991", "9007199254740991");
+    reads("x⁺", "x⁺");
+    reads(
+        "∀p:∂𝒩(p)⇒∂ℋ.id(p)",
+        "Universal(p:?,Implication(∂𝒩[p],∂ℋ.id[p]))",
+    );
+    // Only one reading is a claim about the variable.
+    reads("∀x:T.x≡x", "Universal(x:T,Equivalence(x,x))");
+    reads("∀x:ℕ.f(x)", "Universal(x:ℕ,f[x])");
+    reads("∀x:T. f(x)", "Universal(x:T,f[x])");
+
+    reads_type("{admin}", T::Enumeration(vec!["admin".into()]));
+    reads_type("{ℕ}", T::Set(Box::new(T::Basic(BasicType::Natural))));
+}
+
+/// Text that is read twice at every level would take minutes at this depth.
+#[test]
+fn closed_nesting_is_read_quickly() {
+    for (open, close) in [
+        ("∀x∈ℝ^(", "):⊤"),
+        ("∀x:ℝ^(", ")→⊤"),
+        ("∀x:ℝ^(", ")"),
+        ("∀x∈{y:ℕ|", "}:⊤"),
+        ("∀x:{y:ℕ|", "}→⊤"),
+        ("∀x:{y:ℕ|", "}"),
+        ("∀x∈{y:ℕ|", "}∪S:⊤"),
+        ("∀x∈𝒫({y:ℕ|", "})∪S:⊤"),
+        ("∀x∈(a,{y:ℕ|", "})∪S:⊤"),
+        ("∀x∈F⟨{y:ℕ|", "}⟩∪S:⊤"),
+        ("∀x∈{y∈S|", "}:⊤"),
+        ("∀x∈{", "}:⊤"),
+        ("∀x∈(", "):⊤"),
+        ("∀x∈𝒫(", "):⊤"),
+        ("λx:{y:ℕ|", "}.x"),
+        ("|", "|"),
+        ("f(", ")"),
+        ("case[a→", "]"),
+    ] {
+        for depth in [16, 30] {
+            let text = open.repeat(depth) + "1" + &close.repeat(depth);
+            let start = std::time::Instant::now();
+            expression(&text);
+            type_definition(&format!("T≜{text}"));
+            let time = start.elapsed();
+            assert!(time.as_secs() < 5, "{open}…{close}: {time:?}");
+        }
+    }
+}
+
+/// Nesting and chains add up. The deepest model that is accepted can be cloned,
+/// compared, dropped, and read back from JSON, on the stack of a spawned thread.
+#[test]
+fn the_depth_of_a_model_is_bounded_as_a_whole() {
+    let nest = |levels: usize, chain: usize| {
+        (0..levels).fold("x".to_string(), |inner, _| {
+            ["(x)", ".a", "∘x", "*x", "+x", "∧x", "∨x"]
+                .iter()
+                .fold(format!("({inner})"), |s, op| s + &op.repeat(chain))
+        })
+    };
+    let run = move || {
+        let mut accepted = 0;
+        for (levels, chain) in (1..=98).flat_map(|n| [(n, 1), (1, n), (n, 5), (n, 90)]) {
+            let text = nest(levels, chain);
+            for text in [text.clone(), format!("λx.{text}"), format!("[f({text})]")] {
+                let Some(model) = expression(&text) else {
+                    continue;
+                };
+                accepted += 1;
+                let json = serde_json::to_string(&model.clone()).unwrap();
+                assert_eq!(serde_json::from_str::<E>(&json).unwrap(), model);
+                let mut depth = 0;
+                let depths = json.bytes().map(|b| {
+                    depth += i32::from(b"[{".contains(&b)) - i32::from(b"]}".contains(&b));
+                    depth
+                });
+                let deepest = depths.max().unwrap() as usize;
+                assert!(deepest <= model.levels() && model.levels() <= MAX_LEVELS);
+            }
+        }
+        assert!(accepted > 20, "{accepted}");
+    };
+    let small = std::thread::Builder::new().stack_size(2 << 20);
+    small.spawn(run).unwrap().join().unwrap();
+
+    for text in [
+        "⟨a:".repeat(33) + "ℕ" + &"⟩".repeat(33),
+        "ℕ→".repeat(90) + "ℕ",
+        "Option⟨".repeat(40) + "ℕ" + &"⟩".repeat(40),
+    ] {
+        assert_eq!(type_definition(&format!("T≜{text}")), None);
+    }
+    let deep = format!("T≜{}ℕ{}", "⟨a:".repeat(32), "⟩".repeat(32));
+    let (_, model) = type_definition(&deep).unwrap();
+    let json = serde_json::to_string(&model).unwrap();
+    assert_eq!(serde_json::from_str::<T>(&json).unwrap(), model);
+}
+
+#[test]
+fn long_lists_are_read_quickly() {
+    let names: Vec<_> = (0..60_000).map(|i| format!("a{i}")).collect();
+    let start = std::time::Instant::now();
+    assert!(function_definition(&format!("f≜λ({}).a0", names.join(","))).is_some());
+    assert!(type_definition(&format!("R≜⟨{}:ℕ⟩", names.join(":ℕ,"))).is_some());
+    assert!(type_definition(&format!("R≜⟨{0}:ℕ,a0:ℕ⟩", names.join(":ℕ,"))).is_none());
+    assert!(start.elapsed().as_secs() < 5);
 }
