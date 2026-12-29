@@ -7,7 +7,7 @@ pub mod aisp_extractor;
 pub mod content;
 pub mod format_detection;
 pub mod multi_format;
-mod notation;
+pub(crate) mod notation;
 pub mod robust_parser;
 pub mod unicode_support;
 

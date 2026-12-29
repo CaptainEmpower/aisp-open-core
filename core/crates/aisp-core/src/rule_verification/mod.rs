@@ -23,9 +23,10 @@
 mod encode;
 mod syntax;
 
-pub(crate) use syntax::defined_names;
+pub(crate) use syntax::is_built_in;
 
 use crate::ast::canonical::{CanonicalAispBlock, CanonicalAispDocument};
+use crate::parser::notation::defined_names;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -296,7 +297,7 @@ fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
             *function = Err(reason.to_string());
         }
     }
-    for name in elsewhere.into_iter().flat_map(|s| syntax::defined_names(s)) {
+    for name in elsewhere.into_iter().flat_map(|s| defined_names(s)) {
         let reason = "also defined outside ⟦Σ⟧ and ⟦Λ⟧".to_string();
         if let Some(function) = defs.functions.get_mut(&name) {
             *function = Err(reason.clone());

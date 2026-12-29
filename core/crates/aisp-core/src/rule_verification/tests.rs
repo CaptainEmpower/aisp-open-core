@@ -245,6 +245,23 @@ fn a_built_in_symbol_cannot_be_redefined() {
 }
 
 #[test]
+fn a_redefined_symbol_matters_only_where_it_is_used() {
+    let report = report(&["𝒫≜b"], &[], &["∀x∈ℕ:x≥0", "∀a∈𝒫(ℕ):a⊆a"]);
+    // One use leaves open what the document means by it everywhere.
+    for rule in report.rules {
+        unknown(rule.outcome, "redefines '𝒫'");
+    }
+    let mut document = document(&[], &[], &["∀x∈ℕ:x≥0"]);
+    document.blocks.push(CanonicalAispBlock::Meta(MetaBlock {
+        entries: HashMap::new(),
+        raw_entries: vec!["𝒫≜b".to_string()],
+        span: None,
+    }));
+    let report = verify_rules(&document, Duration::from_secs(10), Duration::from_secs(60));
+    assert_eq!(report.rules[0].outcome, RuleOutcome::Proved);
+}
+
+#[test]
 fn a_type_and_a_function_cannot_share_a_name() {
     let report = report(&["f≜ℕ"], &["f≜λ(x).x"], &["f(1)≡1", "∀x∈f:x≥0"]);
     for rule in report.rules {
@@ -268,6 +285,11 @@ fn defined_names_are_found_in_every_form() {
         ("f(x:ℕ) g≜x", vec!["f", "g"]),
         ("(a,b)≜c", vec!["a", "b"]),
         ("|𝔅|≜1", vec!["𝔅"]),
+        ("⟪a,ℕ⟫≜b", vec!["a", "ℕ"]),
+        ("⟦ℕ⟧≜b", vec!["ℕ"]),
+        ("(\"≜(\",ℕ)≜b", vec!["ℕ"]),
+        ("a.ℕ≜b", vec!["a"]),
+        ("≥≜b", vec!["≥"]),
         ("T:Type,ℕ:Type≜ℤ", vec!["T", "ℕ"]),
         ("0≡1", vec![]),
     ] {

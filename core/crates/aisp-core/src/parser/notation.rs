@@ -147,6 +147,56 @@ struct Token {
     partner: Option<usize>,
 }
 
+/// The tokens to the left of the first `≜` or `≔` outside brackets.
+fn head<'t>(source: &str, tokens: &'t [Token]) -> Option<&'t [Token]> {
+    let mut depth = 0;
+    let end = tokens.iter().position(|t| {
+        match t.kind {
+            Kind::Open(_) => depth += 1,
+            Kind::Close(_) => depth -= 1,
+            _ => {}
+        }
+        depth == 0 && matches!(&source[t.span.clone()], "≜" | "≔")
+    })?;
+    Some(&tokens[..end])
+}
+
+/// Every name that `statement`, which holds no comments, defines: `f` in
+/// `f(x)≜…`, `a` and `b` in `(a,b)≜…`, and `T` in `T:Type≜…`.
+pub(crate) fn defined_names(statement: &str) -> Vec<String> {
+    let tokens = tokenize(statement, 0);
+    let mut names = Vec::new();
+    let mut depth = 0;
+    let mut annotation = None; // the depth of the `:` before it
+    let mut parameters = false; // a bracket here would hold them
+    let mut previous = "";
+    for token in head(statement, &tokens).unwrap_or_default() {
+        let text = &statement[token.span.clone()];
+        match token.kind {
+            Kind::Open(_) => depth += 1,
+            Kind::Close(_) => {
+                depth -= 1;
+                annotation = annotation.filter(|at| *at <= depth);
+            }
+            Kind::Comma => {
+                annotation = annotation.filter(|at| *at < depth);
+                parameters &= depth > 0;
+            }
+            Kind::Bar(_) | Kind::Postfix | Kind::Literal => {}
+            _ if text == ":" => annotation = annotation.or(Some(depth)),
+            // `a.b` is a part of `a`.
+            _ if text == "." || previous == "." => {}
+            _ if annotation.is_none() && (depth == 0 || !parameters) => {
+                parameters |= depth == 0;
+                names.push(text.to_string());
+            }
+            _ => {}
+        }
+        previous = text;
+    }
+    names
+}
+
 fn is_arithmetic(symbol: &str) -> bool {
     matches!(
         symbol,
@@ -573,14 +623,17 @@ impl<'a> Reader<'a> {
     /// as the claim it may be.
     fn is_definition(&self, first: usize) -> bool {
         let tokens = &self.tokens[first..self.next];
+        let Some(head) = head(self.source, tokens) else {
+            return false;
+        };
+        if head.is_empty() || self.states_more(&tokens[head.len() + 1..]) {
+            return false;
+        }
         let mut depth = 0;
         let mut annotated = false;
-        let takes_parameters = tokens[0].kind == Kind::Name;
-        for (i, token) in tokens.iter().enumerate() {
+        let takes_parameters = head[0].kind == Kind::Name;
+        for (i, token) in head.iter().enumerate() {
             let text = self.text(token);
-            if depth == 0 && matches!(text, "≜" | "≔") {
-                return i > 0 && !self.states_more(&tokens[i + 1..]);
-            }
             let part_of_name = match token.kind {
                 Kind::Open(_) => {
                     depth += 1;
@@ -591,7 +644,10 @@ impl<'a> Reader<'a> {
                     true
                 }
                 Kind::Name | Kind::Bar(_) | Kind::Postfix | Kind::Comma => true,
-                Kind::Literal => i > 0,
+                // `0≜1` is an equation, whatever stands around the numbers.
+                Kind::Literal => {
+                    takes_parameters && (depth > 0 || i > 0 && head[i - 1].kind == Kind::Name)
+                }
                 _ if text == ":" => {
                     annotated = true;
                     true
@@ -604,29 +660,34 @@ impl<'a> Reader<'a> {
                     tokens[i - 1].kind == Kind::Name
                 }
                 // Only a symbol that is itself defined may be an operator.
-                kind => {
-                    let next = tokens.get(i + 1).map(|t| self.text(t));
-                    i == 0 && is_operator(Some(kind)) && matches!(next, Some("≜" | "≔"))
-                }
+                kind => head.len() == 1 && is_operator(Some(kind)),
             };
             if !part_of_name {
                 return false;
             }
         }
-        false
+        true
     }
 
     /// Whether a value goes on with a judgement or another definition, as in
-    /// `a≜b ⊢c` and `a≜λx.x,b≜c`, instead of holding it in brackets.
-    fn states_more(&self, tokens: &[Token]) -> bool {
-        let mut depth = 0;
-        tokens.iter().any(|t| {
+    /// `a≜b ⊢c` and `a≜λx.x,b≜c`. A judgement may stand in brackets, and a
+    /// definition in a record, such as `⟨a≜b⟩`, or after `let`.
+    fn states_more(&self, value: &[Token]) -> bool {
+        let mut open = Vec::new();
+        value.iter().enumerate().any(|(i, t)| {
             match t.kind {
-                Kind::Open(_) => depth += 1,
-                Kind::Close(_) => depth -= 1,
+                Kind::Open(c) => open.push(c),
+                Kind::Close(_) => {
+                    open.pop();
+                }
                 _ => {}
             }
-            depth == 0 && self.text(t).starts_with(['⊢', '⊨', '⊬', '⊭', '≜', '≔'])
+            let text = self.text(t);
+            if matches!(text, "≜" | "≔" | ":=") {
+                let in_record = matches!(open.last(), Some('{' | '⟨' | '⟪'));
+                return !in_record && !(i > 1 && value[i - 2].kind == Kind::Let);
+            }
+            open.is_empty() && text.starts_with(['⊢', '⊨', '⊬', '⊭'])
         })
     }
 
@@ -1247,7 +1308,15 @@ mod tests {
             ("⊢FALSE", true),
             ("a≜b≜c", true),
             ("a≜λx.x,b≜c", true),
+            ("a≜λx.x,b:=c", true),
+            ("a≜(b≜c)", true),
             ("a≜⟨b≜c,d≜e⟩", false),
+            ("a≜let b≜c in b", false),
+            ("(0)≜1", true),
+            ("x:0→1≜3", true),
+            ("|0|≜1", true),
+            ("f 0≜1", false),
+            ("f(0)≜1", false),
             ("f(n+1)≜1", false),
             ("x[-1]≜1", false),
             ("f(x∈ℕ)≜x", false),

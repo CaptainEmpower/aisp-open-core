@@ -255,7 +255,8 @@ fn error_definitions_cannot_change_what_the_rules_mean() {
         AispValidator::with_config(config).validate(&source).valid
     };
     assert!(is_valid("ε_bad≜⟨0≡1,reject⟩"));
-    for errors in ["ℕ≜ℤ", "≥≜lt", "ε,ℕ≜ℤ"] {
+    for errors in ["ℕ≜ℤ", "≥≜lt", "ε,ℕ≜ℤ", "⟪ε,ℕ⟫≜⟪1,ℤ⟫", "λ≜b"]
+    {
         assert!(!is_valid(errors), "{errors}");
     }
 }

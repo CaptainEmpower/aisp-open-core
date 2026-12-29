@@ -19,8 +19,8 @@ use super::content::{
     EvidenceContentParser, LambdaContentParser, LogicContentParser, MetaContentParser,
     TypeContentParser,
 };
-use super::notation::{self, NotationError, Statement};
-use crate::rule_verification::defined_names;
+use super::notation::{self, defined_names, NotationError, Statement};
+use crate::rule_verification::is_built_in;
 
 //
 // MODULE: TYPES AND CONFIGURATION
@@ -661,7 +661,8 @@ impl RobustAispParser {
         let symbols: HashSet<char> = used.chars().collect();
         let clash = defined_in_errors.iter().find(|(_, name)| {
             words.contains(name.as_str())
-                || !name.chars().all(is_word) && name.chars().all(|c| symbols.contains(&c))
+                || (is_built_in(name) || !name.chars().all(is_word))
+                    && name.chars().all(|c| symbols.contains(&c))
         });
         if let Some((at, name)) = clash {
             let (line, column) = line_column(input, *at);
