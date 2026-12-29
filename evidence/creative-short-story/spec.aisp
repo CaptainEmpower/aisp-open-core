@@ -1,25 +1,25 @@
-# AISP Specification: Horror Narrative
+;; # AISP Specification: Horror Narrative
 
-**Version:** 5.1 Platinum  
-**Domain:** Creative Fiction - AI Disruption Horror  
-**Target Output:** <800 words  
+;; **Version:** 5.1 Platinum  
+;; **Domain:** Creative Fiction - AI Disruption Horror  
+;; **Target Output:** <800 words  
 
----
+;; ---
 
-## Header
+;; ## Header
 
-```aisp
+;; ```aisp
 𝔸5.1.horror_narrative@2026-01-13
 γ≔narrative.ai_disruption.horror
 ρ≔⟨quotes,story,landmark,antihero,transformation⟩
 ⊢narrative_complete∧quotes_memorable∧δ≥0.95
-```
+;; ```
 
----
+;; ---
 
-## ⟦Ω:Foundation⟧ — Metalogic & Constraints
+;; ## ⟦Ω:Foundation⟧ — Metalogic & Constraints
 
-```aisp
+;; ```aisp
 ⟦Ω:Foundation⟧{
   ;; Core Invariants
   ∀D∈Story:Ambig(D)<0.02
@@ -36,22 +36,22 @@
   Tone≜{epic,horror,prophetic,jobs_style}
   ∀content:Theme⊂content∧Tone∈content
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Σ:Types⟧ — Type Definitions
+;; ## ⟦Σ:Types⟧ — Type Definitions
 
-```aisp
+;; ```aisp
 ⟦Σ:Types⟧{
   ;; Quote Types
   Quote≜⟨text:𝕊,category:{epic,horror,deep_fear},impact:ℝ[0,1],attribution:𝕊⟩
-  QuoteSet≜Vec n Quote∧n≥5
+  QuoteSet≜Vec(n,Quote)∧n≥5
   τ_memorable≜0.85
   
   ;; Story Components
   TwoSentenceHorror≜⟨setup:𝕊,twist:𝕊⟩∧|setup⧺twist|≤50words
-  Scene≜⟨setting:𝕊,sensory:Vec 5 Sense,atmosphere:𝕊,tension:ℝ[0,1]⟩
+  Scene≜⟨setting:𝕊,sensory:Vec(5,Sense),atmosphere:𝕊,tension:ℝ[0,1]⟩
   Change≜⟨before:State,catalyst:Event,after:State,irreversibility:𝔹⟩
   Relevance≜⟨universal_fear:𝕊,contemporary_parallel:𝕊,emotional_hook:𝕊⟩
   
@@ -66,13 +66,13 @@
   ◊≜{◊⁺⁺≻◊⁺≻◊≻◊⁻≻⊘}
   ◊⁺⁺↦δ≥0.95;target
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Γ:Rules⟧ — Generation Rules
+;; ## ⟦Γ:Rules⟧ — Generation Rules
 
-```aisp
+;; ```aisp
 ⟦Γ:Rules⟧{
   ;; Quote Generation Rules
   ∀q∈QuoteSet:Jobs_Style(q)⇒Pithy(q)∧Contrarian(q)∧Memorable(q)
@@ -94,13 +94,13 @@
   ;; Landmark Criteria
   ∀story:Landmark(story)⇔Timeless(story)∧Quotable(story)∧Emotionally_True(story)
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Quotes⟧ — Quote Specifications
+;; ## ⟦Λ:Quotes⟧ — Quote Specifications
 
-```aisp
+;; ```aisp
 ⟦Λ:Quotes⟧{
   ;; EPIC QUOTES - Required themes
   Q_epic≜{contrarian_wisdom,empire_exception_fallacy,bubble_inversion}
@@ -111,13 +111,13 @@
   ;; DEEP FEAR QUOTES - Required themes
   Q_fear≜{comfort_zone_decay,status_quo_velocity,identity_bet}
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:TwoSentenceHorror⟧ — Hook Structure
+;; ## ⟦Λ:TwoSentenceHorror⟧ — Hook Structure
 
-```aisp
+;; ```aisp
 ⟦Λ:TwoSentenceHorror⟧{
   ;; Structure requirements
   Setup≜Protagonist∧Years_of_expertise∧Perceived_irreplaceability
@@ -127,13 +127,13 @@
   Core_inversion≜"irreplaceable"→"self_told_story"
   Time_specificity≜Required(minutes,seconds)
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Scene⟧ — Sensory Construction
+;; ## ⟦Λ:Scene⟧ — Sensory Construction
 
-```aisp
+;; ```aisp
 ⟦Λ:Scene⟧{
   ;; Setting requirements
   Setting≜{corporate_environment,height_metaphor,isolation,pre_dawn}
@@ -151,13 +151,13 @@
   Atmosphere≜cathedral_emptiness∧career_ending_quietly
   Tension≜ℝ[0.9,1.0]
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Narrative⟧ — Story Requirements
+;; ## ⟦Λ:Narrative⟧ — Story Requirements
 
-```aisp
+;; ```aisp
 ⟦Λ:Narrative⟧{
   ;; Character establishment
   Marcus≜{
@@ -194,13 +194,13 @@
     tone≔prophetic_dread
   }
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Change⟧ — Transformation Structure
+;; ## ⟦Λ:Change⟧ — Transformation Structure
 
-```aisp
+;; ```aisp
 ⟦Λ:Change⟧{
   Before≜State{
     protagonist≔irreplaceable_expert,
@@ -221,25 +221,25 @@
     industry≔human_expertise_as_transitional_inefficiency
   }
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Relevance⟧ — Thematic Grounding
+;; ## ⟦Λ:Relevance⟧ — Thematic Grounding
 
-```aisp
+;; ```aisp
 ⟦Λ:Relevance⟧{
   Universal_Fear≜value_proposition_as_illusion∧essential_equals_expensive
   Contemporary_Parallel≜every_knowledge_worker∧"my_job_too_complex"
   Emotional_Hook≜marcus_is_reader_denial∧mirror_not_villain
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:AntiHero⟧ — Character Construction
+;; ## ⟦Λ:AntiHero⟧ — Character Construction
 
-```aisp
+;; ```aisp
 ⟦Λ:AntiHero⟧{
   Name≜"Marcus Chen"∨similar
   
@@ -253,13 +253,13 @@
     reckoning≔dignity_in_obsolescence
   }
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Λ:Landmark⟧ — Story Quality Criteria
+;; ## ⟦Λ:Landmark⟧ — Story Quality Criteria
 
-```aisp
+;; ```aisp
 ⟦Λ:Landmark⟧{
   Iconic_Moment≜specific_duration∧career_measured_in_compute
   Quotable_Line≜"comfortable_today_obsolete_tomorrow_longer_timeline"
@@ -269,13 +269,13 @@
   Structural_Innovation≜two_sentence_horror_as_thesis∧dread_over_surprise
   Universal_Applicability≜pattern_repeats∧technology_changes
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Χ:Errors⟧ — Error Handling
+;; ## ⟦Χ:Errors⟧ — Error Handling
 
-```aisp
+;; ```aisp
 ⟦Χ:Errors⟧{
   ε_cliche≜⟨Cliche(content)=⊤,rewrite_with_specificity⟩
   ε_preach≜⟨Preachy(tone)=⊤,show_dont_tell⟩
@@ -284,13 +284,13 @@
   ε_villain≜⟨AntiHero→Villain,restore_sympathy⟩
   ε_hope≜⟨False_Hope(ending)=⊤,maintain_dread⟩
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Θ:Proofs⟧ — Validation
+;; ## ⟦Θ:Proofs⟧ — Validation
 
-```aisp
+;; ```aisp
 ⟦Θ:Proofs⟧{
   ∴∀Quote:Jobs_Style⇒Contrarian∧Memorable
   π:Jobs quotes attack conventional wisdom∎
@@ -304,13 +304,13 @@
   ∴Change.irreversibility=⊤⇒Horror.authentic
   π:True horror has no undo∎
 }
-```
+;; ```
 
----
+;; ---
 
-## ⟦Ε⟧ — Evidence Requirements
+;; ## ⟦Ε⟧ — Evidence Requirements
 
-```aisp
+;; ```aisp
 ⟦Ε⟧⟨
   δ≜target:0.95
   φ≜target:95
@@ -325,12 +325,12 @@
   
   ⊢Ambig<0.02
 ⟩
-```
+;; ```
 
----
+;; ---
 
-## Usage Instructions
+;; ## Usage Instructions
 
-1. Provide this complete specification to any foundation model
-2. Request: "Follow the specs. Output only the story starting with the two-sentence horror, then scene, then narrative. No meta, no labels."
-3. Compare outputs for semantic alignment using `analysis.md` framework
+;; 1. Provide this complete specification to any foundation model
+;; 2. Request: "Follow the specs. Output only the story starting with the two-sentence horror, then scene, then narrative. No meta, no labels."
+;; 3. Compare outputs for semantic alignment using `analysis.md` framework

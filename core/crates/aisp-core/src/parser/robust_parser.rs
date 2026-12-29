@@ -4,20 +4,23 @@
 //! Each module is under 800 LOC with comprehensive inline unit tests.
 
 use crate::ast::canonical::{
-    CanonicalAispBlock as AispBlock, CanonicalAispDocument as AispDocument, DocumentHeader,
-    DocumentMetadata, EvidenceBlock, FunctionDefinition, FunctionsBlock, MetaBlock, MetaEntry,
-    RulesBlock, TypeDefinition, TypesBlock,
+    BasicType, CanonicalAispBlock as AispBlock, CanonicalAispDocument as AispDocument,
+    DocumentHeader, DocumentMetadata, EvidenceBlock, FunctionDefinition, FunctionsBlock,
+    LambdaExpression, LogicalExpression, LogicalRule, MetaBlock, MetaEntry, RulesBlock,
+    TypeDefinition, TypeExpression, TypesBlock,
 };
-use crate::error::{AispError, AispResult};
 use pest::Parser;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 // Import SRP content parsers
+use super::content::evidence_content::EvidenceEntry;
 use super::content::{
     EvidenceContentParser, LambdaContentParser, LogicContentParser, MetaContentParser,
     TypeContentParser,
 };
+use super::notation::{self, defined_names, NotationError, Statement};
+use crate::rule_verification::is_built_in;
 
 //
 // MODULE: TYPES AND CONFIGURATION
@@ -193,6 +196,8 @@ impl ParseError {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ParseErrorType {
     SyntaxError,
+    /// The `𝔸version.name@date` header is missing or malformed.
+    InvalidHeader,
     UnicodeError,
     StructuralError,
     SecurityViolation,
@@ -245,6 +250,8 @@ pub enum WarningType {
     AmbiguousConstruct,
     SecurityRisk,
     PerformanceIssue,
+    /// What a block states was not checked.
+    NotAnalysed,
 }
 
 /// Security issues detected during parsing
@@ -296,22 +303,12 @@ pub enum SecuritySeverity {
     Critical,
 }
 
-/// Block boundary information for error recovery
-#[derive(Debug, Clone)]
-pub struct BlockBoundary {
-    pub block_type: String,
-    pub start_pos: usize,
-    pub end_pos: usize,
-    pub content: String,
-    pub is_well_formed: bool,
-}
-
 //
 // MODULE: PEST GRAMMAR
 //
 
 /// Re-export pest types
-pub use pest::iterators::{Pair, Pairs};
+pub use pest::iterators::Pair;
 
 /// Enhanced inline grammar with comprehensive Unicode support
 #[derive(pest_derive::Parser)]
@@ -319,77 +316,28 @@ pub use pest::iterators::{Pair, Pairs};
 WHITESPACE = _{ " " | "\t" | "\n" | "\r" }
 COMMENT = _{ ("//" | ";;" | "#") ~ (!"\n" ~ ANY)* }
 
-// Top-level document structure
-aisp_document = { 
-    SOI ~ 
-    header ~ 
-    domain_protocol_decl? ~
-    aisp_blocks ~ 
-    EOI 
-}
+// Entry points. `notation` splits a document into blocks and statements; the
+// rules below say which of the statements can be modelled.
+document_header = { SOI ~ header }
+type_statement = { SOI ~ type_definition ~ EOI }
+rule_statement = { SOI ~ rule_definition ~ EOI }
+function_statement = { SOI ~ function_definition ~ EOI }
 
-// Header with version, identifier, and date  
+// Header with version, identifier, and date
 header = { "𝔸" ~ version ~ "." ~ identifier ~ "@" ~ date }
 version = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_" | ".")+ }
 date = @{ ASCII_DIGIT{4} ~ "-" ~ ASCII_DIGIT{2} ~ "-" ~ ASCII_DIGIT{2} }
 
-// Domain and protocol declarations
-domain_protocol_decl = { 
-    (gamma_decl ~ rho_decl?) | 
-    (rho_decl ~ gamma_decl?) 
-}
-gamma_decl = { "γ" ~ "≔" ~ domain_path }
-rho_decl = { "ρ" ~ "≔" ~ "⟨" ~ tag_list ~ "⟩" }
-domain_path = @{ (ASCII_ALPHANUMERIC | "." | "-" | "_")+ }
-tag_list = { tag ~ ("," ~ tag)* }
-tag = @{ (ASCII_ALPHANUMERIC | "-" | "_")+ }
-
-// AISP block structure with comprehensive Unicode support
-aisp_blocks = { aisp_block* }
-aisp_block = { 
-    omega_block | 
-    sigma_block | 
-    gamma_block | 
-    lambda_block | 
-    chi_block | 
-    epsilon_block |
-    malformed_block
-}
-
-// Enhanced block definitions with full Unicode support
-omega_block = { "⟦" ~ "Ω" ~ ":" ~ "Meta" ~ "⟧" ~ "{" ~ meta_entries ~ "}" }
-sigma_block = { "⟦" ~ "Σ" ~ ":" ~ "Types" ~ "⟧" ~ "{" ~ type_definitions ~ "}" }
-gamma_block = { "⟦" ~ "Γ" ~ ":" ~ "Rules" ~ "⟧" ~ "{" ~ rule_definitions ~ "}" }
-lambda_block = { "⟦" ~ "Λ" ~ ":" ~ ("Funcs" | "Functions") ~ "⟧" ~ "{" ~ function_definitions ~ "}" }
-chi_block = { "⟦" ~ "Χ" ~ ":" ~ "Errors" ~ "⟧" ~ "{" ~ error_definitions ~ "}" }
-epsilon_block = { "⟦" ~ "Ε" ~ (":" ~ "Evidence")? ~ "⟧" ~ ("⟨" ~ evidence_entries ~ "⟩" | evidence_entries) }
-
-// Block content with enhanced expression support
-meta_entries = { meta_entry* }
-// A `key ≜ value` binding, or a free-form axiom line (e.g. quantified
-// constraints) which is captured raw and ignored by the binding extractor.
-meta_entry = { meta_binding ~ ";"? | axiom_line }
-meta_binding = { identifier ~ "≜" ~ (string_literal | identifier) }
-axiom_line = @{ (!("\n" | "\r" | "}") ~ ANY)+ }
-
-type_definitions = { type_definition* }
 type_definition = { identifier ~ "≜" ~ type_expression ~ ";"? }
 
-rule_definitions = { rule_definition* }
 rule_definition = { logical_expr ~ ";"? }
 
-function_definitions = { function_definition* }
 function_definition = { identifier ~ "≜" ~ lambda_expression ~ ";"? }
-
-error_definitions = { error_definition* }
-error_definition = { identifier ~ "≜" ~ logical_expr ~ ";"? }
-
-evidence_entries = { evidence_entry* }
-evidence_entry = { evidence_symbol ~ "≜" ~ evidence_value ~ ";"? }
 
 // Enhanced expression types with Unicode mathematical symbols
 type_expression = {
+    power_type |
     set_type_expr |
     array_type |
     basic_type |
@@ -398,6 +346,8 @@ type_expression = {
 // Sized array types such as `Integer[10]`.
 array_type = { (basic_type | identifier) ~ "[" ~ number ~ "]" }
 set_type_expr = { "{" ~ set_element ~ ("," ~ set_element)* ~ "}" }
+// Power sets such as `𝒫(ℕ)`.
+power_type = { "𝒫" ~ "(" ~ quant_type ~ ")" }
 set_element = @{ (!("," | "}") ~ ANY)+ }
 basic_type = { "ℕ" | "ℝ" | "ℂ" | "ℚ" | "ℤ" | "𝕊" | "𝔹" | "Unit" | "Natural" | "Boolean" }
 
@@ -416,18 +366,21 @@ typed_param = { lambda_param ~ (":" ~ quant_type)? }
 lambda_param = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 
 // Enhanced logical expressions with Unicode operators
+// `quantified_expr` is reached only through `unary_expr`: a second route here
+// would make a failed parse exponential in the quantifier nesting.
 logical_expr = {
     if_expr |
-    quantified_expr |
-    implication_expr |
-    identifier
+    implication_expr
 }
 if_expr = { "if" ~ logical_expr ~ "then" ~ logical_expr ~ "else" ~ logical_expr }
 
+// `∀x:T→body`, `∀x:T.body`, or `∀a,b∈T,c∈U:body`.
 quantified_expr = {
-    quantifier ~ identifier ~ ":" ~ quant_type ~ ("→" | ".") ~ logical_expr
+    quantifier ~ identifier ~ ":" ~ quant_type ~ ("→" | ".") ~ logical_expr |
+    quantifier ~ binder ~ ("," ~ binder)* ~ ":" ~ logical_expr
 }
-quant_type = { set_type_expr | basic_type | simple_identifier }
+binder = { simple_identifier ~ ("," ~ simple_identifier)* ~ "∈" ~ quant_type }
+quant_type = { power_type | set_type_expr | basic_type | simple_identifier }
 simple_identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_")+ }
 quantifier = { "∀" | "∃" }
 
@@ -437,30 +390,37 @@ implication_expr = {
 implication_op = { "→" | "⇒" | "↔" | "⇔" | "∧" | "∨" }
 
 // Prefix temporal ( □ ◊ ○ ) and negation ( ¬ ) operators, stackable as e.g. □◊.
-unary_expr = { unary_op* ~ comparison_expr }
+unary_expr = { unary_op* ~ (quantified_expr | comparison_expr) }
 unary_op = { "□" | "◊" | "○" | "◯" | "¬" | "￢" }
 
 comparison_expr = {
-    additive_expr ~ (comparison_op ~ additive_expr)*
+    additive_expr ~ (comparison_op ~ unary_op* ~ additive_expr)*
 }
 comparison_op = {
-    "∈" | "≡" | "⊆" | "⊇" | "=" | "≠" | "<" | ">" | "≤" | "≥"
+    "∈" | "∉" | "≡" | "⊆" | "⊇" | "=" | "≠" | "<" | ">" | "≤" | "≥"
 }
 
 additive_expr = {
-    multiplicative_expr ~ (("+" | "-") ~ multiplicative_expr)*
+    multiplicative_expr ~ (("+" | "-" | "∪" | "∩") ~ multiplicative_expr)*
 }
 multiplicative_expr = {
     primary_expr ~ (("*" | "/" | "%") ~ primary_expr)*
 }
 primary_expr = {
     "(" ~ logical_expr ~ ")" |
+    power_type |
     set_type_expr |
+    symbol_constant |
     function_call |
     array_access |
-    identifier |
+    !keyword ~ identifier |
     number
 }
+// Not names, or an incomplete `if` would be re-read as several separate rules.
+keyword = @{ ("if" | "then" | "else") ~ !name_char }
+name_char = _{ ASCII_ALPHANUMERIC | "-" | "_" | "." }
+
+symbol_constant = { "∅" | "⊤" | "⊥" | "ℕ" | "ℤ" | "ℝ" | "𝔹" }
 
 // Array indexing such as `a[i]`.
 array_access = { identifier ~ "[" ~ logical_expr ~ "]" }
@@ -472,21 +432,8 @@ argument_list = {
     logical_expr ~ ("," ~ logical_expr)*
 }
 
-evidence_symbol = { "δ" | "φ" | "τ" | "|" ~ "𝔅" ~ "|" | greek_letter | identifier }
-// Evidence tags are often Greek letters (ψ, ξ, …) which are not ASCII.
-greek_letter = @{ 'α'..'ω' | 'Α'..'Ω' }
-evidence_value = { number | string_literal | quality_tier | evidence_raw }
-quality_tier = @{ "◊" ~ ("⁺" | "⁻")* }
-// Catch-all for symbolic evidence values (e.g. temporal tags like □◊) so an
-// unusual entry does not abort parsing of the whole Evidence block.
-evidence_raw = @{ (!(";" | "⟩" | "}" | " " | "\t" | "\n" | "\r") ~ ANY)+ }
-
 // Primitives with Unicode support
 number = @{ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? }
-string_literal = @{ "\"" ~ (!"\"" ~ ANY)* ~ "\"" }
-
-// Error recovery
-malformed_block = { "⟦" ~ (!"⟧" ~ ANY)* ~ ("⟧" | &EOI) }
 "##]
 pub struct AispParser;
 
@@ -556,37 +503,37 @@ impl RobustAispParser {
             }
         }
 
-        // Attempt primary parsing
-        match AispParser::parse(Rule::aisp_document, input) {
-            Ok(pairs) => match self.build_ast_from_pairs(pairs, input) {
-                Ok(document) => ParseResult::success(document),
-                Err(ast_error) => {
-                    if self.config.enable_error_recovery {
-                        self.attempt_error_recovery(input, ast_error)
-                    } else {
-                        ParseResult::failure(vec![self.convert_ast_error_to_parse_error(ast_error)])
-                    }
-                }
-            },
-            Err(pest_error) => {
-                if self.config.enable_error_recovery {
-                    self.parse_with_error_recovery(input, pest_error)
-                } else {
-                    ParseResult::failure(vec![self.convert_pest_error_to_parse_error(pest_error)])
-                }
+        let mut errors = Vec::new();
+        let mut warnings = Vec::new();
+        let header = AispParser::parse(Rule::document_header, input)
+            .ok()
+            .and_then(|mut pairs| pairs.next())
+            .and_then(|pair| pair.into_inner().next())
+            .map(|pair| (pair.as_span().end(), self.parse_header(pair)));
+        let (body_start, header) = match header {
+            Some((end, header)) => (end, header),
+            // The placeholder only gives the blocks a home: the error stops it
+            // passing for a real header.
+            None => {
+                errors.push(ParseError::new(
+                    ParseErrorType::InvalidHeader,
+                    1,
+                    1,
+                    "Missing or malformed document header (expected 𝔸version.name@YYYY-MM-DD)"
+                        .to_string(),
+                ));
+                let placeholder = DocumentHeader {
+                    version: "5.1".to_string(),
+                    name: "recovered".to_string(),
+                    date: "2026-02-01".to_string(),
+                    metadata: None,
+                };
+                (input.find('⟦').unwrap_or(input.len()), placeholder)
             }
-        }
-    }
-
-    /// Build AST from successfully parsed Pest pairs
-    fn build_ast_from_pairs(&self, pairs: Pairs<Rule>, _input: &str) -> AispResult<AispDocument> {
+        };
+        let body = notation::read_body(input, body_start);
         let mut document = AispDocument {
-            header: DocumentHeader {
-                version: String::new(),
-                name: String::new(),
-                date: String::new(),
-                metadata: None,
-            },
+            header,
             metadata: DocumentMetadata {
                 domain: None,
                 protocol: None,
@@ -595,463 +542,203 @@ impl RobustAispParser {
             span: None,
         };
 
-        for pair in pairs {
-            if pair.as_rule() == Rule::aisp_document {
-                for inner_pair in pair.into_inner() {
-                    match inner_pair.as_rule() {
-                        Rule::header => {
-                            document.header = self.parse_header(inner_pair)?;
-                        }
-                        Rule::domain_protocol_decl => {
-                            document.metadata = self.parse_metadata(inner_pair)?;
-                        }
-                        Rule::aisp_blocks => {
-                            for block_pair in inner_pair.into_inner() {
-                                if let Ok(block) = self.parse_block(block_pair) {
-                                    document.blocks.push(block);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+        let mut found = body.errors;
+        let mut claims = Vec::new();
+        for statement in body.preamble {
+            if statement.is_claim {
+                claims.push(statement.at);
+            }
+            if let Err(e) = add_declaration(&mut document.metadata, &statement) {
+                found.push(e);
             }
         }
+        let mut evidence_seen = false;
+        let mut unmodelled = Vec::new();
+        let mut unmodelled_definitions = false;
+        let mut not_analysed = Vec::new();
+        let mut not_checked = Vec::new();
+        // What ⟦Χ⟧ defines must not differ from what the solver is told.
+        let mut defined_in_errors = Vec::new();
+        let mut used = String::new();
+        for block in body.blocks {
+            found.extend(block.errors);
+            let category = block.name.split(':').next().unwrap_or_default();
+            // A second one would leave open which δ and τ the document claims.
+            if category == "Ε" && std::mem::replace(&mut evidence_seen, true) {
+                found.push(NotationError {
+                    at: block.span.start,
+                    message: "a document has one ⟦Ε⟧ block, and this is another".to_string(),
+                });
+                continue;
+            }
+            match category {
+                "Ω" | "Σ" | "Γ" | "Λ" | "Ε" => {
+                    let target = block_for(&mut document.blocks, category);
+                    for statement in block.statements {
+                        if matches!(category, "Σ" | "Γ" | "Λ") {
+                            used.push_str(&statement.text);
+                            used.push('\n');
+                        }
+                        // Rules are left to the solver, which decides or says it cannot.
+                        if statement.is_claim && category != "Γ" {
+                            claims.push(statement.at);
+                        }
+                        if !add_statement(target, &statement.text) {
+                            unmodelled.push(statement.at);
+                            unmodelled_definitions |= category != "Γ";
+                        }
+                    }
+                }
+                // Says how errors are handled, not what holds.
+                "Χ" => {
+                    for statement in &block.statements {
+                        if statement.is_claim {
+                            claims.push(statement.at);
+                        }
+                        let names = defined_names(&statement.text);
+                        defined_in_errors.extend(names.into_iter().map(|n| (statement.at, n)));
+                    }
+                    not_analysed.push((block.span.start, block.name));
+                }
+                // The specification's other blocks, and those of existing documents.
+                "ℭ" | "ℜ" | "Θ" | "ℑ" | "Δ" | "Ι" | "Π" | "Τ" => {
+                    not_checked.push((block.span.start, block.name))
+                }
+                _ => found.push(NotationError {
+                    at: block.span.start,
+                    message: format!("⟦{}⟧ is not an AISP block", block.name),
+                }),
+            }
+        }
+        for (blocks, warning_type, status) in [
+            (
+                not_analysed,
+                WarningType::AmbiguousConstruct,
+                "parsed but not analysed",
+            ),
+            (
+                not_checked,
+                WarningType::NotAnalysed,
+                "parsed, but what it states is not checked",
+            ),
+        ] {
+            let Some((first, _)) = blocks.first() else {
+                continue;
+            };
+            let (line, column) = line_column(input, *first);
+            let mut names: Vec<_> = blocks
+                .iter()
+                .take(5)
+                .map(|b| format!("⟦{}⟧", b.1))
+                .collect();
+            if blocks.len() > names.len() {
+                names.push(format!("{} more", blocks.len() - names.len()));
+            }
+            warnings.push(ParseWarning::new(
+                warning_type,
+                line,
+                column,
+                format!("{}: {status}", names.join(", ")),
+                "State what must be checked as ⟦Γ⟧ rules".to_string(),
+            ));
+        }
+        if let Some(first) = claims.first() {
+            let (line, column) = line_column(input, *first);
+            warnings.push(ParseWarning::new(
+                WarningType::NotAnalysed,
+                line,
+                column,
+                format!(
+                    "{} statement(s) outside ⟦Γ⟧ claim something that is not checked; \
+                     the first is at line {line}",
+                    claims.len()
+                ),
+                "State what must be checked as ⟦Γ⟧ rules".to_string(),
+            ));
+        }
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let words: HashSet<&str> = used.split(|c| !is_word(c)).collect();
+        let symbols: HashSet<char> = used.chars().collect();
+        let clash = defined_in_errors.iter().find(|(_, name)| {
+            words.contains(name.as_str())
+                || (is_built_in(name) || !name.chars().all(is_word))
+                    && name.chars().all(|c| symbols.contains(&c))
+        });
+        if let Some((at, name)) = clash {
+            let (line, column) = line_column(input, *at);
+            warnings.push(ParseWarning::new(
+                WarningType::NotAnalysed,
+                line,
+                column,
+                format!("⟦Χ⟧ defines '{name}' at line {line}, which the rules or definitions use"),
+                "Define it in ⟦Σ⟧ or ⟦Λ⟧".to_string(),
+            ));
+        }
+        if let Some(first) = unmodelled.first() {
+            let (line, column) = line_column(input, *first);
+            warnings.push(ParseWarning::new(
+                if unmodelled_definitions {
+                    WarningType::NotAnalysed
+                } else {
+                    WarningType::AmbiguousConstruct
+                },
+                line,
+                column,
+                format!(
+                    "{} statement(s) use notation that is checked for form only, not analysed; \
+                     the first is at line {line}",
+                    unmodelled.len()
+                ),
+                "Do not rely on checks of what they mean".to_string(),
+            ));
+        }
+        found.sort_by_key(|e| e.at);
+        // Locating an error costs a pass over the input, so their number is bounded.
+        let limit = self.config.max_error_count;
+        errors.extend(found.iter().take(limit).map(|e| notation_error(input, e)));
+        if found.len() > limit {
+            warnings.push(ParseWarning::new(
+                WarningType::AmbiguousConstruct,
+                1,
+                1,
+                format!("{} more syntax errors are not listed", found.len() - limit),
+                "Fix the listed errors first".to_string(),
+            ));
+        }
 
-        Ok(document)
+        let recovered = !errors.is_empty();
+        if recovered && !self.config.enable_error_recovery {
+            return ParseResult::failure(errors);
+        }
+        let has_content = !document.blocks.is_empty();
+        ParseResult {
+            document: (has_content || !recovered).then_some(document),
+            errors,
+            warnings,
+            recovery_applied: recovered,
+            partial_success: recovered && has_content,
+            security_issues: Vec::new(),
+        }
     }
 
     /// Parse document header
-    fn parse_header(&self, pair: Pair<Rule>) -> AispResult<DocumentHeader> {
-        let mut version = String::new();
-        let mut name = String::new();
-        let mut date = String::new();
-
-        for inner in pair.into_inner() {
-            match inner.as_rule() {
-                Rule::version => version = inner.as_str().to_string(),
-                Rule::identifier => name = inner.as_str().to_string(),
-                Rule::date => date = inner.as_str().to_string(),
-                _ => {}
-            }
-        }
-
-        Ok(DocumentHeader {
-            version,
-            name,
-            date,
+    fn parse_header(&self, pair: Pair<Rule>) -> DocumentHeader {
+        let mut header = DocumentHeader {
+            version: String::new(),
+            name: String::new(),
+            date: String::new(),
             metadata: None,
-        })
-    }
-
-    /// Parse document metadata
-    fn parse_metadata(&self, pair: Pair<Rule>) -> AispResult<DocumentMetadata> {
-        let mut domain = None;
-        let mut protocol = None;
-
+        };
         for inner in pair.into_inner() {
+            let text = inner.as_str().to_string();
             match inner.as_rule() {
-                Rule::gamma_decl => {
-                    for gamma_inner in inner.into_inner() {
-                        if matches!(gamma_inner.as_rule(), Rule::domain_path) {
-                            domain = Some(gamma_inner.as_str().to_string());
-                        }
-                    }
-                }
-                Rule::rho_decl => {
-                    for rho_inner in inner.into_inner() {
-                        if matches!(rho_inner.as_rule(), Rule::tag_list) {
-                            protocol = Some(rho_inner.as_str().to_string());
-                        }
-                    }
-                }
+                Rule::version => header.version = text,
+                Rule::identifier => header.name = text,
+                Rule::date => header.date = text,
                 _ => {}
             }
         }
-
-        Ok(DocumentMetadata { domain, protocol })
-    }
-
-    /// Parse individual AISP block
-    fn parse_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        match pair.as_rule() {
-            // The grammar wraps every concrete block in an `aisp_block` rule;
-            // descend into it before dispatching on the concrete block type.
-            Rule::aisp_block => {
-                let inner = pair
-                    .into_inner()
-                    .next()
-                    .ok_or_else(|| AispError::ParseError {
-                        line: 1,
-                        column: 1,
-                        message: "Empty block wrapper".to_string(),
-                    })?;
-                self.parse_block(inner)
-            }
-            Rule::omega_block => self.parse_omega_block(pair),
-            Rule::sigma_block => self.parse_sigma_block(pair),
-            Rule::gamma_block => self.parse_gamma_block(pair),
-            Rule::lambda_block => self.parse_lambda_block(pair),
-            Rule::epsilon_block => self.parse_epsilon_block(pair),
-            Rule::malformed_block => Err(AispError::ParseError {
-                line: 1,
-                column: 1,
-                message: "Malformed block detected during parsing".to_string(),
-            }),
-            _ => Err(AispError::ParseError {
-                line: 1,
-                column: 1,
-                message: format!("Unexpected block type: {:?}", pair.as_rule()),
-            }),
-        }
-    }
-
-    /// Parse Omega (Meta) block
-    fn parse_omega_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        let mut entries = HashMap::new();
-        let mut raw_entries = Vec::new();
-
-        for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::meta_entries {
-                for entry in inner.into_inner() {
-                    let entry_text = entry.as_str().to_string();
-                    raw_entries.push(entry_text.clone());
-
-                    if let Some((key, value)) = MetaContentParser::parse_entry(&entry_text) {
-                        entries.insert(
-                            key.clone(),
-                            MetaEntry {
-                                key: key.clone(),
-                                value,
-                                span: None,
-                            },
-                        );
-                    }
-                }
-            }
-        }
-
-        Ok(AispBlock::Meta(MetaBlock {
-            entries,
-            raw_entries,
-            span: None,
-        }))
-    }
-
-    /// Parse Sigma (Types) block
-    fn parse_sigma_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        let mut definitions = HashMap::new();
-        let mut raw_definitions = Vec::new();
-
-        for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::type_definitions {
-                for def in inner.into_inner() {
-                    let def_text = def.as_str().to_string();
-                    raw_definitions.push(def_text.clone());
-
-                    if let Some((name, type_expr)) =
-                        TypeContentParser::parse_type_definition(&def_text)
-                    {
-                        definitions.insert(
-                            name.clone(),
-                            TypeDefinition {
-                                name: name.clone(),
-                                type_expr,
-                                span: None,
-                            },
-                        );
-                    }
-                }
-            }
-        }
-
-        Ok(AispBlock::Types(TypesBlock {
-            definitions,
-            raw_definitions,
-            span: None,
-        }))
-    }
-
-    /// Parse Gamma (Rules) block  
-    fn parse_gamma_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        let mut rules = Vec::new();
-        let mut raw_rules = Vec::new();
-
-        for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::rule_definitions {
-                for rule in inner.into_inner() {
-                    let rule_text = rule.as_str().to_string();
-                    raw_rules.push(rule_text.clone());
-                    rules.push(LogicContentParser::parse_logical_rule(&rule_text));
-                }
-            }
-        }
-
-        Ok(AispBlock::Rules(RulesBlock {
-            rules,
-            raw_rules,
-            span: None,
-        }))
-    }
-
-    /// Parse Lambda (Functions) block
-    fn parse_lambda_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        let mut functions = Vec::new();
-        let mut raw_functions = Vec::new();
-
-        for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::function_definitions {
-                for func in inner.into_inner() {
-                    let func_text = func.as_str().to_string();
-                    raw_functions.push(func_text.clone());
-
-                    if let Some((name, lambda)) =
-                        LambdaContentParser::parse_function_definition(&func_text)
-                    {
-                        functions.push(FunctionDefinition {
-                            name: name.clone(),
-                            lambda,
-                            raw_text: func_text,
-                            span: None,
-                        });
-                    }
-                }
-            }
-        }
-
-        Ok(AispBlock::Functions(FunctionsBlock {
-            functions,
-            raw_functions,
-            span: None,
-        }))
-    }
-
-    /// Parse Epsilon (Evidence) block
-    fn parse_epsilon_block(&self, pair: Pair<Rule>) -> AispResult<AispBlock> {
-        let mut delta: Option<f64> = None;
-        let mut phi: Option<u64> = None;
-        let mut tau: Option<String> = None;
-        let mut metrics = HashMap::new();
-        let mut raw_evidence = Vec::new();
-
-        for inner in pair.into_inner() {
-            if inner.as_rule() == Rule::evidence_entries {
-                for evidence in inner.into_inner() {
-                    let evidence_text = evidence.as_str().to_string();
-                    raw_evidence.push(evidence_text.clone());
-
-                    if let Some(entry) = EvidenceContentParser::parse_evidence_entry(&evidence_text)
-                    {
-                        match entry {
-                            super::content::evidence_content::EvidenceEntry::Delta(d) => {
-                                delta = Some(d)
-                            }
-                            super::content::evidence_content::EvidenceEntry::Phi(p) => {
-                                phi = Some(p)
-                            }
-                            super::content::evidence_content::EvidenceEntry::Tau(t) => {
-                                tau = Some(t)
-                            }
-                            super::content::evidence_content::EvidenceEntry::Metric(
-                                name,
-                                value,
-                            ) => {
-                                metrics.insert(name, value);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(AispBlock::Evidence(EvidenceBlock {
-            delta,
-            phi,
-            tau,
-            metrics,
-            raw_evidence,
-            span: None,
-        }))
-    }
-
-    //
-    // MODULE: ERROR RECOVERY
-    //
-
-    /// Error recovery parsing when primary parsing fails
-    fn parse_with_error_recovery(
-        &self,
-        input: &str,
-        original_error: pest::error::Error<Rule>,
-    ) -> ParseResult {
-        let mut document = AispDocument {
-            header: DocumentHeader {
-                version: "5.1".to_string(),
-                name: "recovered".to_string(),
-                date: "2026-02-01".to_string(),
-                metadata: None,
-            },
-            metadata: DocumentMetadata {
-                domain: None,
-                protocol: None,
-            },
-            blocks: Vec::new(),
-            span: None,
-        };
-        let mut errors = vec![self.convert_pest_error_to_parse_error(original_error)];
-        let mut warnings = vec![];
-        let mut security_issues = vec![];
-
-        // Extract block boundaries for partial parsing
-        let block_boundaries = self.extract_block_boundaries(input);
-
-        for boundary in &block_boundaries {
-            match self.parse_single_block(boundary) {
-                Ok(block) => {
-                    document.blocks.push(block);
-                    if !boundary.is_well_formed {
-                        warnings.push(ParseWarning::new(
-                            WarningType::AmbiguousConstruct,
-                            1, // Simplified line number
-                            1, // Simplified column number
-                            format!("Recovered malformed {} block", boundary.block_type),
-                            "Verify block syntax and content".to_string(),
-                        ));
-                    }
-                }
-                Err(block_error) => {
-                    errors.push(
-                        ParseError::new(
-                            ParseErrorType::RecoveryFailure,
-                            1, // Simplified line number
-                            1, // Simplified column number
-                            format!(
-                                "Failed to recover {} block: {}",
-                                boundary.block_type, block_error
-                            ),
-                        )
-                        .with_context(boundary.content.chars().take(50).collect())
-                        .with_suggestion("Check block syntax".to_string())
-                        .with_suggestion("Verify Unicode encoding".to_string()),
-                    );
-                }
-            }
-        }
-
-        // Security validation on recovered content
-        if self.config.security_validation {
-            security_issues.extend(self.validate_recovered_content(&document, &block_boundaries));
-        }
-
-        ParseResult {
-            document: if document.blocks.is_empty() {
-                None
-            } else {
-                Some(document.clone())
-            },
-            errors,
-            warnings,
-            recovery_applied: true,
-            partial_success: !document.blocks.is_empty(),
-            security_issues,
-        }
-    }
-
-    /// Extract block boundaries for error recovery
-    fn extract_block_boundaries(&self, input: &str) -> Vec<BlockBoundary> {
-        let mut boundaries = Vec::new();
-        let block_patterns = vec![
-            ("MetaBlock", "⟦Ω:Meta⟧"),
-            ("TypesBlock", "⟦Σ:Types⟧"),
-            ("RulesBlock", "⟦Γ:Rules⟧"),
-            ("FunctionsBlock", "⟦Λ:Funcs⟧"),
-            ("FunctionsBlock", "⟦Λ:Functions⟧"),
-            ("ErrorsBlock", "⟦Χ:Errors⟧"),
-            ("EvidenceBlock", "⟦Ε:Evidence⟧"),
-            ("EvidenceBlock", "⟦Ε⟧"),
-        ];
-
-        for (block_type, pattern) in block_patterns {
-            if let Some(start) = input.find(pattern) {
-                // Find matching closing delimiter
-                let search_start = start + pattern.len();
-                if let Some(end) = self.find_block_end(input, search_start, block_type) {
-                    // Use safe Unicode-aware string slicing
-                    if let Some(content) = self.safe_slice(input, start, end + 1) {
-                        boundaries.push(BlockBoundary {
-                            block_type: block_type.to_string(),
-                            start_pos: start,
-                            end_pos: end,
-                            content: content.to_string(),
-                            is_well_formed: self.validate_block_structure(content),
-                        });
-                    }
-                }
-            }
-        }
-
-        boundaries.sort_by_key(|b| b.start_pos);
-        boundaries
-    }
-
-    /// Parse individual block during error recovery
-    fn parse_single_block(&self, boundary: &BlockBoundary) -> AispResult<AispBlock> {
-        match AispParser::parse(Rule::aisp_block, &boundary.content) {
-            Ok(mut pairs) => {
-                if let Some(pair) = pairs.next() {
-                    self.parse_block(pair)
-                } else {
-                    Err(AispError::ParseError {
-                        line: 0,
-                        column: 0,
-                        message: "Empty block content".to_string(),
-                    })
-                }
-            }
-            Err(_) => {
-                // Attempt graceful degradation
-                Ok(self.create_placeholder_block(&boundary.block_type))
-            }
-        }
-    }
-
-    /// Create placeholder block for recovery (tracked in #14)
-    fn create_placeholder_block(&self, block_type: &str) -> AispBlock {
-        match block_type {
-            "MetaBlock" => AispBlock::Meta(MetaBlock {
-                entries: HashMap::new(),
-                raw_entries: Vec::new(),
-                span: None,
-            }),
-            "TypesBlock" => AispBlock::Types(TypesBlock {
-                definitions: HashMap::new(),
-                raw_definitions: Vec::new(),
-                span: None,
-            }),
-            "RulesBlock" => AispBlock::Rules(RulesBlock {
-                rules: Vec::new(),
-                raw_rules: Vec::new(),
-                span: None,
-            }),
-            "FunctionsBlock" => AispBlock::Functions(FunctionsBlock {
-                functions: Vec::new(),
-                raw_functions: Vec::new(),
-                span: None,
-            }),
-            "EvidenceBlock" => AispBlock::Evidence(EvidenceBlock {
-                delta: None,
-                phi: None,
-                tau: None,
-                metrics: HashMap::new(),
-                raw_evidence: Vec::new(),
-                span: None,
-            }),
-            _ => AispBlock::Meta(MetaBlock {
-                entries: HashMap::new(),
-                raw_entries: Vec::new(),
-                span: None,
-            }),
-        }
+        header
     }
 
     //
@@ -1085,13 +772,18 @@ impl RobustAispParser {
         }
 
         // Check for Unicode normalization attacks
-        if self.has_unicode_normalization_issues(input) {
+        if let Some((at, c)) = self.find_hidden_character(input) {
+            let (line, column) = line_column(input, at);
             return Some(SecurityIssue::new(
                 SecurityIssueType::UnicodeNormalizationAttack,
                 SecuritySeverity::Medium,
-                "Potential Unicode normalization attack detected".to_string(),
-                (0, 0),
-                "Normalize Unicode input before processing".to_string(),
+                format!(
+                    "line {line}, column {column}: U+{:04X} is invisible or moves the text \
+                     around it",
+                    c as u32
+                ),
+                (at, at + c.len_utf8()),
+                "Remove the character".to_string(),
             ));
         }
 
@@ -1099,16 +791,16 @@ impl RobustAispParser {
     }
 
     fn calculate_nesting_depth(&self, input: &str) -> usize {
-        let mut depth = 0i32;
+        let mut depth = 0usize;
         let mut max_depth = 0usize;
 
         for ch in input.chars() {
             match ch {
-                '{' | '⟨' | '(' => {
+                '{' | '⟨' | '(' | '[' => {
                     depth += 1;
-                    max_depth = max_depth.max(depth as usize);
+                    max_depth = max_depth.max(depth);
                 }
-                '}' | '⟩' | ')' => {
+                '}' | '⟩' | ')' | ']' => {
                     depth = depth.saturating_sub(1);
                 }
                 _ => {}
@@ -1118,181 +810,250 @@ impl RobustAispParser {
         max_depth
     }
 
-    fn has_unicode_normalization_issues(&self, input: &str) -> bool {
-        // Check for mixed normalization forms
-        input.contains('\u{200D}') || // Zero Width Joiner
-        input.contains('\u{200C}') || // Zero Width Non-Joiner  
-        input.contains('\u{FEFF}') // Byte Order Mark
-    }
-
-    fn validate_recovered_content(
-        &self,
-        _document: &AispDocument,
-        boundaries: &[BlockBoundary],
-    ) -> Vec<SecurityIssue> {
-        let mut issues = Vec::new();
-
-        // Check for suspicious patterns in recovered content
-        for boundary in boundaries {
-            if !boundary.is_well_formed {
-                issues.push(SecurityIssue::new(
-                    SecurityIssueType::SuspiciousPattern,
-                    SecuritySeverity::Low,
-                    format!("Malformed {} block recovered", boundary.block_type),
-                    (1, 0), // Simplified position
-                    "Verify block content integrity".to_string(),
-                ));
+    /// The first character that is invisible or reorders the text around it, so
+    /// that what a reader sees is not what is parsed. None has a use in AISP.
+    fn find_hidden_character(&self, input: &str) -> Option<(usize, char)> {
+        let mut previous = ' ';
+        input.char_indices().find(|&(at, c)| {
+            let previous = std::mem::replace(&mut previous, c);
+            match c {
+                '\t' | '\n' => false,
+                // Alone it is shown as a line break, but does not end a comment here.
+                '\r' => !input[at..].starts_with("\r\n"),
+                // Selects how an emoji before it is drawn
+                '\u{FE0E}' | '\u{FE0F}' => previous.is_ascii() || previous.is_alphanumeric(),
+                _ => c.is_control() || is_hidden(c),
             }
-        }
-
-        issues
+        })
     }
+}
 
-    //
-    // MODULE: UTILITY FUNCTIONS
-    //
+/// Format characters (Unicode category Cf), other characters that are drawn as
+/// nothing (Default_Ignorable_Code_Point), and the line and paragraph separators.
+fn is_hidden(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}'
+        | '\u{0890}' | '\u{0891}' | '\u{08E2}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}' // zero-width characters, directional marks
+        | '\u{2028}'..='\u{202E}' // separators, bidirectional embeddings and overrides
+        | '\u{2060}'..='\u{206F}' // invisible operators, bidirectional isolates
+        | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' // byte order mark
+        | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}') // tags, variation selectors
+}
 
-    /// Safe Unicode-aware string slicing that respects character boundaries
-    fn safe_slice<'a>(&self, input: &'a str, start: usize, end: usize) -> Option<&'a str> {
-        // Handle edge cases
-        if start > end || start >= input.len() {
-            return None;
-        }
+fn line_column(input: &str, at: usize) -> (usize, usize) {
+    let before = &input[..at];
+    let line_start = before.rfind('\n').map_or(0, |n| n + 1);
+    (
+        before.matches('\n').count() + 1,
+        before[line_start..].chars().count() + 1,
+    )
+}
 
-        // Convert byte positions to character positions
-        let chars: Vec<(usize, char)> = input.char_indices().collect();
+fn notation_error(input: &str, error: &NotationError) -> ParseError {
+    let (line, column) = line_column(input, error.at);
+    let context = input.lines().nth(line - 1).unwrap_or_default().trim();
+    ParseError::syntax_error(line, column, error.message.clone())
+        .with_context(context.chars().take(50).collect())
+        .with_security_impact(SecurityImpact::Medium)
+}
 
-        // Find the start position at or after the requested start byte
-        let start_char_pos = chars
-            .iter()
-            .find(|(pos, _)| *pos >= start)
-            .map(|(pos, _)| *pos)
-            .unwrap_or(input.len());
-
-        // Find the end position - the first character boundary at or after the requested end
-        let end_char_pos = if end >= input.len() {
-            input.len()
-        } else {
-            chars
-                .iter()
-                .find(|(pos, _)| *pos >= end)
-                .map(|(pos, _)| *pos)
-                .unwrap_or(input.len())
-        };
-
-        // Ensure positions are within bounds and at character boundaries
-        if start_char_pos <= end_char_pos
-            && start_char_pos <= input.len()
-            && end_char_pos <= input.len()
-            && input.is_char_boundary(start_char_pos)
-            && input.is_char_boundary(end_char_pos)
-        {
-            Some(&input[start_char_pos..end_char_pos])
-        } else {
-            None
-        }
-    }
-
-    /// Find the end of a block based on balanced delimiters
-    fn find_block_end(&self, input: &str, start: usize, block_type: &str) -> Option<usize> {
-        // Use safe Unicode-aware slicing to get remaining text
-        let remaining = if start < input.len() && input.is_char_boundary(start) {
-            &input[start..]
-        } else {
-            // Find the next character boundary if start is not valid
-            let chars: Vec<(usize, char)> = input.char_indices().collect();
-            let safe_start = chars
-                .iter()
-                .find(|(pos, _)| *pos >= start)
-                .map(|(pos, _)| *pos)
-                .unwrap_or(input.len());
-
-            if safe_start >= input.len() {
-                return None;
+/// Record `γ≔…`, `ρ≔…` or `⊢…`, all that may stand between header and blocks.
+fn add_declaration(
+    metadata: &mut DocumentMetadata,
+    statement: &Statement,
+) -> Result<(), NotationError> {
+    let text = &statement.text;
+    if let Some((name, value)) = text.split_once(['≔', '≜']) {
+        let value = value.trim();
+        match name.trim() {
+            "γ" => {
+                metadata.domain = Some(value.to_string());
+                return Ok(());
             }
-            &input[safe_start..]
-        };
-
-        if block_type == "EvidenceBlock" {
-            // Evidence blocks use ⟨ ⟩ delimiters
-            self.find_balanced_delimiter(remaining, '⟨', '⟩')
-                .map(|pos| start + pos)
-        } else {
-            // Other blocks use { } delimiters
-            self.find_balanced_delimiter(remaining, '{', '}')
-                .map(|pos| start + pos)
+            "ρ" => {
+                let tags = value.strip_prefix('⟨').and_then(|v| v.strip_suffix('⟩'));
+                metadata.protocol = Some(tags.unwrap_or(value).trim().to_string());
+                return Ok(());
+            }
+            _ => {}
         }
     }
+    // What logic the document assumes. Nothing is checked against it.
+    if text.starts_with('⊢') {
+        return Ok(());
+    }
+    Err(NotationError {
+        at: statement.at,
+        message: "expected 'γ≔…', 'ρ≔…', '⊢…' or a block".to_string(),
+    })
+}
 
-    /// Find balanced delimiter pairs
-    fn find_balanced_delimiter(&self, text: &str, open: char, close: char) -> Option<usize> {
-        let mut depth = 0i32;
-        let mut start_found = false;
+/// The document's block for a category. The specification divides one over
+/// several, such as `⟦Γ:Signal⟧` and `⟦Γ:Binding⟧`; here they are one.
+fn block_for<'a>(blocks: &'a mut Vec<AispBlock>, category: &str) -> &'a mut AispBlock {
+    let (kind, empty) = match category {
+        "Ω" => ("Meta", empty_meta()),
+        "Σ" => ("Types", empty_types()),
+        "Γ" => ("Rules", empty_rules()),
+        "Λ" => ("Functions", empty_functions()),
+        _ => ("Evidence", empty_evidence()),
+    };
+    let index = match blocks.iter().position(|b| b.block_type() == kind) {
+        Some(index) => index,
+        None => {
+            blocks.push(empty);
+            blocks.len() - 1
+        }
+    };
+    &mut blocks[index]
+}
 
-        for (i, ch) in text.char_indices() {
-            if ch == open {
-                depth += 1;
-                start_found = true;
-            } else if ch == close && start_found {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
+fn empty_meta() -> AispBlock {
+    AispBlock::Meta(MetaBlock {
+        entries: HashMap::new(),
+        raw_entries: Vec::new(),
+        span: None,
+    })
+}
+
+fn empty_types() -> AispBlock {
+    AispBlock::Types(TypesBlock {
+        definitions: HashMap::new(),
+        raw_definitions: Vec::new(),
+        span: None,
+    })
+}
+
+fn empty_rules() -> AispBlock {
+    AispBlock::Rules(RulesBlock {
+        rules: Vec::new(),
+        raw_rules: Vec::new(),
+        span: None,
+    })
+}
+
+fn empty_functions() -> AispBlock {
+    AispBlock::Functions(FunctionsBlock {
+        functions: Vec::new(),
+        raw_functions: Vec::new(),
+        span: None,
+    })
+}
+
+fn empty_evidence() -> AispBlock {
+    AispBlock::Evidence(EvidenceBlock {
+        delta: None,
+        phi: None,
+        tau: None,
+        metrics: HashMap::new(),
+        raw_evidence: Vec::new(),
+        span: None,
+    })
+}
+
+/// Add a well-formed statement to its block. Returns whether it was modelled:
+/// one that was not is kept as text only.
+fn add_statement(block: &mut AispBlock, text: &str) -> bool {
+    // Comments are gone, so these are symbols, which the grammar would skip.
+    let has_comment_sign = ["//", "#", ";;"].iter().any(|sign| text.contains(sign));
+    let models = |rule| !has_comment_sign && AispParser::parse(rule, text).is_ok();
+    let definition = text
+        .split_once('≜')
+        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()));
+    match block {
+        AispBlock::Meta(meta) => {
+            meta.raw_entries.push(text.to_string());
+            if let Some((key, value)) = MetaContentParser::parse_entry(text) {
+                meta.entries.insert(
+                    key.clone(),
+                    MetaEntry {
+                        key,
+                        value,
+                        span: None,
+                    },
+                );
+            }
+            true
+        }
+        AispBlock::Types(types) => {
+            types.raw_definitions.push(text.to_string());
+            let modelled = models(Rule::type_statement);
+            let parsed = if modelled {
+                TypeContentParser::parse_type_definition(text)
+            } else {
+                definition
+                    .map(|(name, value)| (name, TypeExpression::Basic(BasicType::Custom(value))))
+            };
+            if let Some((name, type_expr)) = parsed {
+                types.definitions.insert(
+                    name.clone(),
+                    TypeDefinition {
+                        name,
+                        type_expr,
+                        span: None,
+                    },
+                );
+            }
+            modelled
+        }
+        AispBlock::Rules(rules) => {
+            rules.raw_rules.push(text.to_string());
+            let modelled = models(Rule::rule_statement);
+            rules.rules.push(if modelled {
+                LogicContentParser::parse_logical_rule(text)
+            } else {
+                LogicalRule {
+                    quantifier: None,
+                    expression: LogicalExpression::Raw(text.to_string()),
+                    raw_text: text.to_string(),
+                    span: None,
                 }
+            });
+            modelled
+        }
+        AispBlock::Functions(functions) => {
+            functions.raw_functions.push(text.to_string());
+            let modelled = models(Rule::function_statement);
+            let parsed = if modelled {
+                LambdaContentParser::parse_function_definition(text)
+            } else {
+                definition.map(|(name, value)| {
+                    let lambda = LambdaExpression {
+                        parameters: Vec::new(),
+                        body: LogicalExpression::Raw(value),
+                        span: None,
+                    };
+                    (name, lambda)
+                })
+            };
+            if let Some((name, lambda)) = parsed {
+                functions.functions.push(FunctionDefinition {
+                    name,
+                    lambda,
+                    raw_text: text.to_string(),
+                    span: None,
+                });
             }
+            modelled
         }
-
-        None
-    }
-
-    /// Validate block structure for well-formedness
-    fn validate_block_structure(&self, block_content: &str) -> bool {
-        // Basic structural validation
-        let open_braces = block_content.matches('{').count();
-        let close_braces = block_content.matches('}').count();
-        let open_angles = block_content.matches('⟨').count();
-        let close_angles = block_content.matches('⟩').count();
-
-        (open_braces == close_braces) && (open_angles == close_angles)
-    }
-
-    /// Convert Pest error to parse error
-    fn convert_pest_error_to_parse_error(&self, error: pest::error::Error<Rule>) -> ParseError {
-        let (line, column) = match error.line_col {
-            pest::error::LineColLocation::Pos((line, col)) => (line, col),
-            pest::error::LineColLocation::Span((line, col), _) => (line, col),
-        };
-
-        ParseError::new(ParseErrorType::SyntaxError, line, column, error.to_string())
-            .with_security_impact(SecurityImpact::Medium)
-            .with_suggestion("Check syntax near error location".to_string())
-            .with_suggestion("Verify Unicode characters are valid".to_string())
-    }
-
-    /// Convert AST error to parse error
-    fn convert_ast_error_to_parse_error(&self, error: AispError) -> ParseError {
-        match error {
-            AispError::ParseError {
-                line,
-                column,
-                message,
-            } => ParseError::new(ParseErrorType::StructuralError, line, column, message)
-                .with_security_impact(SecurityImpact::Low)
-                .with_suggestion("Check document structure".to_string()),
-            _ => ParseError::new(ParseErrorType::StructuralError, 0, 0, error.to_string())
-                .with_security_impact(SecurityImpact::Low),
+        AispBlock::Evidence(evidence) => {
+            evidence.raw_evidence.push(text.to_string());
+            match EvidenceContentParser::parse_evidence_entry(text) {
+                Some(EvidenceEntry::Delta(delta)) => evidence.delta = Some(delta),
+                Some(EvidenceEntry::Phi(phi)) => evidence.phi = Some(phi),
+                Some(EvidenceEntry::Tau(tau)) => evidence.tau = Some(tau),
+                Some(EvidenceEntry::Metric(name, value)) => {
+                    evidence.metrics.insert(name, value);
+                }
+                None => {}
+            }
+            true
         }
-    }
-
-    /// Attempt error recovery from AST errors
-    fn attempt_error_recovery(&self, input: &str, error: AispError) -> ParseResult {
-        // Simplified error recovery - delegate to main recovery method
-        let fake_pest_error = pest::error::Error::new_from_pos(
-            pest::error::ErrorVariant::CustomError {
-                message: error.to_string(),
-            },
-            pest::Position::from_start(input),
-        );
-        self.parse_with_error_recovery(input, fake_pest_error)
     }
 }
 
@@ -1351,6 +1112,7 @@ impl fmt::Display for ParseErrorType {
             ParseErrorType::StructuralError => write!(f, "Structural Error"),
             ParseErrorType::SecurityViolation => write!(f, "Security Violation"),
             ParseErrorType::RecoveryFailure => write!(f, "Recovery Failure"),
+            ParseErrorType::InvalidHeader => write!(f, "Invalid Header"),
         }
     }
 }
@@ -1396,6 +1158,7 @@ impl fmt::Display for WarningType {
             WarningType::AmbiguousConstruct => write!(f, "Ambiguous Construct"),
             WarningType::SecurityRisk => write!(f, "Security Risk"),
             WarningType::PerformanceIssue => write!(f, "Performance Issue"),
+            WarningType::NotAnalysed => write!(f, "Not Analysed"),
         }
     }
 }
@@ -1487,19 +1250,6 @@ mod tests {
     }
 
     #[test]
-    fn test_unicode_safe_slicing() {
-        let parser = RobustAispParser::new();
-        let unicode_text = "Hello 𝔸 World";
-
-        let result = parser.safe_slice(unicode_text, 0, 7);
-        assert!(result.is_some());
-
-        // Test boundary conditions
-        let result = parser.safe_slice(unicode_text, 100, 200);
-        assert!(result.is_none());
-    }
-
-    #[test]
     fn test_nesting_depth_calculation() {
         let parser = RobustAispParser::new();
 
@@ -1509,42 +1259,6 @@ mod tests {
         let complex = "⟦Ω:Meta⟧ { nested: { deeply: { value: 42 } } }";
         let depth = parser.calculate_nesting_depth(complex);
         assert!(depth > 0);
-    }
-
-    #[test]
-    fn test_block_structure_validation() {
-        let parser = RobustAispParser::new();
-
-        let valid = "⟦Ω:Meta⟧ { title ≜ \"test\"; }";
-        assert!(parser.validate_block_structure(valid));
-
-        let invalid = "⟦Ω:Meta⟧ { title ≜ \"test\";";
-        assert!(!parser.validate_block_structure(invalid));
-    }
-
-    #[test]
-    fn test_balanced_delimiter_finding() {
-        let parser = RobustAispParser::new();
-
-        let text = "{ nested { content } here }";
-        let result = parser.find_balanced_delimiter(text, '{', '}');
-        assert!(result.is_some());
-    }
-
-    #[test]
-    fn test_error_conversion() {
-        let parser = RobustAispParser::new();
-
-        let ast_error = AispError::ParseError {
-            line: 5,
-            column: 10,
-            message: "Test error".to_string(),
-        };
-
-        let parse_error = parser.convert_ast_error_to_parse_error(ast_error);
-        assert_eq!(parse_error.line, 5);
-        assert_eq!(parse_error.column, 10);
-        assert_eq!(parse_error.error_type, ParseErrorType::StructuralError);
     }
 
     #[test]

@@ -1,5 +1,10 @@
 # AISP Formal Verification: BREAKTHROUGH ACHIEVED
 
+> **Retracted (2026-12).** This report presents satisfiability (an example exists) as proof, which it is not. Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 ## 🏆 MISSION ACCOMPLISHED
 
 **ALL mathematical claims in reference.md have been formally verified using Z3 SMT solver.** The AISP formal verification system is now **mathematically proven to be sound**.

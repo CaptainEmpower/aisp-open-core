@@ -16,10 +16,9 @@ env:
 
 # Every job below is strict and mandatory: it exits non-zero on failure, the
 # job goes red, and there is no advisory/exit-0 masking — a green check means it
-# genuinely passed. NOTE: `integration-tests` is expected to stay red until the
-# proof/SMT engine and end-to-end suites land (issues #11/#12/#18, ROADMAP
-# R-05/R-13). Mark these jobs as required in branch protection to block merges
-# on failure.
+# genuinely passed. Mark these jobs as required in branch protection to block
+# merges on failure. `--locked` everywhere: CI tests the dependency versions in
+# the committed Cargo.lock.
 jobs:
   # Z3 proving is part of the default build (maintainer decision, see ROADMAP R-02),
   # so every Rust job provisions system Z3.
@@ -33,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace
-        run: cargo check --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
 
   all-features-check:
     name: Build (all features)
@@ -45,7 +44,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace (all features)
-        run: cargo check --workspace --all-targets --all-features
+        run: cargo check --locked --workspace --all-targets --all-features
+
+  minimal-check:
+    name: Build (aisp-core without Z3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the minimal feature set
+        run: cargo check --locked -p aisp-core --no-default-features --features minimal
 
   unit-tests:
     name: Unit tests (lib targets)
@@ -57,7 +66,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run lib unit tests
-        run: cargo test --workspace --lib
+        run: cargo test --locked --workspace --lib
 
   integration-tests:
     name: Integration tests
@@ -68,16 +77,44 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libz3-dev z3
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # Strict / mandatory: the job exits non-zero if any test fails, so it
-      # blocks merges. Several formal-verification / end-to-end suites are still
-      # failing until #11/#12/#18 (ROADMAP R-05/R-13) land, so this check is
-      # expected to stay red until that work is complete.
+      # --all-features: the security and property-testing suites are gated behind
+      # features that are off by default and would otherwise be skipped.
       # --no-fail-fast so every failing target is reported in one run.
       # --test-threads=1: aisp-core enables Z3 by default and Z3 tests can
       # contend when run in parallel (see .cargo/config.toml aliases and the
       # crate metadata), which would make this strict job nondeterministic.
       - name: Run all tests
-        run: cargo test --workspace --no-fail-fast -- --test-threads=1
+        run: cargo test --locked --workspace --all-features --no-fail-fast -- --test-threads=1
+
+  known-answer-corpus:
+    name: Known-answer corpus (evidence/camel-lemmas)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y libz3-dev z3
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Expected verdicts against Z3 itself
+        run: evidence/camel-lemmas/ground-truth.sh
+      - name: CLI verdicts
+        run: |
+          cargo build --locked --release -p aisp-cli
+          AISP_CLI="$PWD/target/release/aisp-cli" evidence/camel-lemmas/run.sh
+      - name: Library verdicts
+        run: cargo run --locked --release --manifest-path evidence/camel-lemmas/driver/Cargo.toml -- evidence/camel-lemmas/lemmas
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
 
   lint:
     name: Lint (rustfmt + clippy)
@@ -95,7 +132,7 @@ jobs:
       # --all-features so feature-gated code (e.g. property-testing, security) is
       # linted too — matching the canonical `clippy-all` alias.
       - name: clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   npm-validator:
     name: npm validator

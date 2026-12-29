@@ -86,9 +86,9 @@
   Adjunction≜L⊣R
   
   // AISP-specific categories  
-  𝐁𝐥𝐤≜Category of AISP blocks
-  𝐕𝐚𝐥≜Category of validation results
-  𝐏𝐨𝐜≜Category of pockets
+  𝐁𝐥𝐤≜⟨Ob≜𝔅,Hom≜λAB.A→B,∘,id⟩
+  𝐕𝐚𝐥≜⟨Ob≜𝕍,Hom≜λVW.V⊑W,∘,id⟩
+  𝐏𝐨𝐜≜⟨Ob≜𝒫,Hom≜λPQ.bind(P,Q),∘,id⟩
   
   // === FORMAL LOGIC TYPES ===
   
@@ -210,7 +210,7 @@
   ψ_g≜λb:Behavior.ψ_intent - ψ_have(b.goals)
   
   // Search optimization
-  search_optimization≜argmin_{b∈Behaviors} ||ψ_g(b)||²
+  search_optimization≜argmin_{b∈Behaviors}(‖ψ_g(b)‖²)
   
   // === SAFETY GATE (Feature F12) ===
   
@@ -258,7 +258,7 @@
   memory_bound≜∀d:Document.memory_usage(verify(d))≤2·|d|
   
   // Scalability requirements
-  scalability≜∀D:DocumentSet.|D|=k·|D₀|⇒verify_time(D)≤k¹·²·verify_time(D₀)
+  scalability≜∀D:DocumentSet.|D|=k·|D₀|⇒verify_time(D)≤k^1.2·verify_time(D₀)
 }
 
 ⟦Λ:Functions⟧{
@@ -299,7 +299,7 @@
     ⟨header,membrane,nucleus⟩
   
   // Pocket validation
-  validate_pocket≜λp:𝒫.ℋ.id(p)≟SHA256(𝒩(p))
+  validate_pocket≜λp:𝒫.ℋ.id(p)≡SHA256(𝒩(p))
   
   // === MATHEMATICAL COMPUTATION FUNCTIONS ===
   
@@ -322,7 +322,7 @@
   
   // Distance metrics
   euclidean≜λx,y:Vector.√(∑ᵢ(xᵢ-yᵢ)²)
-  cosine≜λx,y:Vector.(⟨x,y⟩)/(||x||·||y||)
+  cosine≜λx,y:Vector.(⟨x,y⟩)/(‖x‖·‖y‖)
   manhattan≜λx,y:Vector.∑ᵢ|xᵢ-yᵢ|
   
   // === FORMAL VERIFICATION FUNCTIONS ===
@@ -341,9 +341,7 @@
   // Substitution and reduction
   substitute≜λx:Var.λe₁,e₂:Expr.e₁[x:=e₂]
   beta_reduce≜λe:Expr.
-    match e with
-    | App(Abs(x,body),arg) → substitute(x,arg,body)
-    | _ → e
+    case[e≡App(Abs(x,body),arg)→substitute(x,body,arg),_→e]
   
   // Church numerals and arithmetic
   church_zero≜λf.λx.x
@@ -381,7 +379,7 @@
     fix(λoptimize.λx:ℝⁿ.
       let grad = ∇f(x) in
       let x' = x - α·grad in
-      ||grad|| < ε → x | optimize(x'))
+      ‖grad‖ < ε → x | optimize(x'))
   
   // Genetic algorithm
   genetic_optimize≜λfitness:Population→ℝ.λpop₀:Population.
@@ -439,7 +437,7 @@
   
   // Calculus and analysis
   derivative≜λf:ℝ→ℝ.λx:ℝ.lim_{h→0}(f(x+h)-f(x))/h
-  integral≜λf:ℝ→ℝ.λa,b:ℝ.∫[a,b] f(x) dx
+  integral≜λf:ℝ→ℝ.λa,b:ℝ.integrate(f,a,b)
   
   // Linear algebra
   matrix_mult≜λA:ℝⁿˣᵐ.λB:ℝᵐˣᵖ.A·B

@@ -9,10 +9,22 @@ use super::verification_methods::VerificationMethods;
 use crate::ast::canonical::CanonicalAispDocument as AispDocument;
 use crate::ast::canonical::IntoCanonical;
 use crate::error::*;
-use crate::parser::robust_parser::RobustAispParser;
+use crate::parser::robust_parser::{ParseErrorType, RobustAispParser, WarningType};
+use crate::rule_verification::{verify_rules, RuleVerificationReport};
 use crate::semantic::SemanticAnalyzer;
 use crate::AISP_VERSION;
 use std::time::Instant;
+
+/// What parsing hands to validation
+struct ParsedDocument {
+    document: AispDocument,
+    parse_time: std::time::Duration,
+    warnings: Vec<AispWarning>,
+    /// What could not be read
+    errors: Vec<String>,
+    /// Why nothing is known about a block whose claims are not checked
+    unchecked_block: Option<String>,
+}
 
 /// Main AISP validator engine
 ///
@@ -167,11 +179,16 @@ impl AispValidator {
         }
 
         // Parse document
-        let (document, parse_time, mut all_warnings) =
-            match self.parse_document(source, document_size) {
-                Ok(result) => result,
-                Err(validation_result) => return validation_result,
-            };
+        let ParsedDocument {
+            document,
+            parse_time,
+            warnings: mut all_warnings,
+            errors: parse_errors,
+            unchecked_block,
+        } = match self.parse_document(source, document_size) {
+            Ok(result) => result,
+            Err(validation_result) => return validation_result,
+        };
 
         // Validate document structure
         let structural_result = match self.structural_validator.validate_structure(&document) {
@@ -247,6 +264,15 @@ impl AispValidator {
             anti_drift_validation,
         ) = verification_results.unwrap();
 
+        let rule_verification = self.config.enable_formal_verification.then(|| {
+            // `z3_timeout` bounds each rule; ten times that bounds the document.
+            verify_rules(
+                &document,
+                self.config.z3_timeout,
+                self.config.z3_timeout.saturating_mul(10),
+            )
+        });
+
         // Create final result
         let mut result = ValidationResult::success(
             analysis,
@@ -267,6 +293,18 @@ impl AispValidator {
             anti_drift_validation,
         );
 
+        let failure = rule_verification
+            .as_ref()
+            .and_then(|report| {
+                self.formal_failure(report, &parse_errors, unchecked_block.as_deref())
+            })
+            .or_else(|| self.partial_parse_failure(&parse_errors));
+        if let Some(error) = failure {
+            result.reject(error);
+        }
+        result.rule_verification = rule_verification;
+        result.parse_errors = parse_errors;
+
         // Add timing information
         if self.config.include_timing {
             result.total_time = Some(start_time.elapsed());
@@ -278,15 +316,75 @@ impl AispValidator {
         result
     }
 
+    /// Why a document fails for having been read only in part, if it does.
+    fn partial_parse_failure(&self, parse_errors: &[String]) -> Option<AispError> {
+        let first = parse_errors.first()?;
+        if self.config.allow_partial_parse {
+            return None;
+        }
+        // The full message, which can span lines, is in the warnings.
+        let location = first.split(':').next().unwrap_or(first);
+        Some(AispError::validation_error(format!(
+            "Part of the document could not be parsed, so it was not checked. It may use \
+             syntax this parser does not support. First error at {location}"
+        )))
+    }
+
+    /// Why a document fails at the formal level, if it does.
+    ///
+    /// A refuted rule always fails. With `strict_formal_verification` (the
+    /// default) so does anything left unproved: a rule the solver did not
+    /// decide, a document with no rules, content the parser dropped, or a block
+    /// such as `⟦Θ⟧` whose claims are not checked.
+    fn formal_failure(
+        &self,
+        report: &RuleVerificationReport,
+        parse_errors: &[String],
+        unchecked_block: Option<&str>,
+    ) -> Option<AispError> {
+        let total = report.rules.len();
+        let message = if report.refuted() > 0 {
+            format!("{} of {total} rule(s) refuted", report.refuted())
+        } else if !self.config.strict_formal_verification {
+            return None;
+        } else if !parse_errors.is_empty() {
+            "Not formally verified: part of the document could not be parsed".to_string()
+        } else if let Some(block) = unchecked_block {
+            format!("Not formally verified: {block}")
+        } else if total == 0 {
+            "Not formally verified: the document has no ⟦Γ⟧ rules".to_string()
+        } else if !report.all_proved() {
+            format!(
+                "Not formally verified: {} of {total} rule(s) could not be decided",
+                report.unknown()
+            )
+        } else {
+            return None;
+        };
+        Some(AispError::validation_error(message))
+    }
+
     /// Parse AISP document from source
     fn parse_document(
         &self,
         source: &str,
         document_size: usize,
-    ) -> Result<(AispDocument, std::time::Duration, Vec<AispWarning>), ValidationResult> {
+    ) -> Result<ParsedDocument, ValidationResult> {
         let parse_start = Instant::now();
         let parser = RobustAispParser::new();
         let parse_result = parser.parse(source);
+
+        // Blocks recovered under an invented header are not a valid document.
+        if let Some(error) = parse_result
+            .errors
+            .iter()
+            .find(|e| e.error_type == ParseErrorType::InvalidHeader)
+        {
+            return Err(ValidationResult::failed(
+                AispError::validation_error(error.message.clone()),
+                document_size,
+            ));
+        }
 
         let document = match parse_result.document {
             Some(robust_doc) => {
@@ -297,6 +395,8 @@ impl AispValidator {
             None => {
                 let error_message = if !parse_result.errors.is_empty() {
                     parse_result.errors[0].message.clone()
+                } else if let Some(issue) = parse_result.security_issues.first() {
+                    issue.description.clone()
                 } else {
                     "Failed to parse document".to_string()
                 };
@@ -308,12 +408,30 @@ impl AispValidator {
         };
         let parse_time = parse_start.elapsed();
 
+        let unchecked_block = parse_result
+            .warnings
+            .iter()
+            .find(|w| w.warning_type == WarningType::NotAnalysed)
+            .map(|w| w.message.clone());
+
         // Collect parser warnings
         let mut all_warnings: Vec<AispWarning> = parse_result
             .warnings
             .into_iter()
             .map(|w| AispWarning::warning(w.message))
             .collect();
+
+        // Surface what the parser could not read: it recovers by dropping it.
+        let parse_errors: Vec<String> = parse_result
+            .errors
+            .iter()
+            .map(|e| format!("line {}, column {}: {}", e.line, e.column, e.message))
+            .collect();
+        all_warnings.extend(
+            parse_errors
+                .iter()
+                .map(|e| AispWarning::warning(format!("Parse error (content was dropped) at {e}"))),
+        );
 
         // Check AISP version compatibility
         if document.header.version != AISP_VERSION {
@@ -323,7 +441,13 @@ impl AispValidator {
             )));
         }
 
-        Ok((document, parse_time, all_warnings))
+        Ok(ParsedDocument {
+            document,
+            parse_time,
+            warnings: all_warnings,
+            errors: parse_errors,
+            unchecked_block,
+        })
     }
 
     /// Perform semantic analysis

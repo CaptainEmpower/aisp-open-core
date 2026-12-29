@@ -63,7 +63,7 @@
   
   ;; Binding Determinism
   ∀A,B:|{Δ⊗λ(A,B)}|≡1
-  Δ⊗λ≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  Δ⊗λ≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
   
   ;; Hebbian Learning (10:1 Penalty)
   α≜0.1; β≜0.05; τ_v≜0.7

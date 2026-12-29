@@ -15,9 +15,14 @@ use aisp_core::{
 };
 
 /// Validate a document with formal verification toggled on/off (timing on).
+///
+/// Non-strict: most documents here have temporal or otherwise undecidable rules,
+/// so these tests cover parsing and analysis with the formal pass running. They
+/// do not claim the rules were proved; see the strict tests at the end.
 fn test_formal_verification(document: &str, enable_formal: bool) -> ValidationResult {
     let mut config = ValidationConfig::default();
     config.enable_formal_verification = enable_formal;
+    config.strict_formal_verification = false;
     config.include_timing = true;
 
     let validator = AispValidator::with_config(config);
@@ -129,7 +134,11 @@ fn test_temporal_formal_verification() {
 
 ⟦Ε⟧⟨δ≜0.9;φ≜120;τ≜◊⁺⟩"#;
 
-    let result = test_formal_verification(document, true);
+    let mut config = ValidationConfig::default();
+    config.enable_formal_verification = true;
+    config.strict_formal_verification = false;
+    config.include_timing = true;
+    let result = AispValidator::with_config(config).validate(document);
 
     assert!(
         result.valid,
@@ -407,6 +416,7 @@ fn test_comprehensive_formal_validation() {
 
     let mut config = ValidationConfig::default();
     config.enable_formal_verification = true;
+    config.strict_formal_verification = false;
     config.include_timing = true;
     config.include_ast = true;
     config.strict_mode = true;
@@ -430,4 +440,100 @@ fn test_comprehensive_formal_validation() {
             "Should have analysis results"
         );
     }
+}
+
+/// Validate at the formal level with default (strict) settings.
+fn strict(rules: &str) -> ValidationResult {
+    let document = format!(
+        "𝔸5.1.strict@2026-01-25\n\n⟦Ω:Meta⟧{{\n  domain≜strict\n}}\n\n⟦Σ:Types⟧{{\n  Number≜ℕ\n}}\n\n\
+         ⟦Γ:Rules⟧{{\n{rules}\n}}\n\n⟦Λ:Funcs⟧{{\n  id≜λx.x\n}}\n\n⟦Ε⟧⟨δ≜0.9⟩\n"
+    );
+    let mut config = ValidationConfig::default();
+    config.enable_formal_verification = true;
+    AispValidator::with_config(config).validate(&document)
+}
+
+#[test]
+fn strict_accepts_only_fully_proved_documents() {
+    let result = strict("  ∀x∈Number:x≥0\n  ∀x:Number→x+1>x");
+    assert!(result.valid, "{:?}", result.error);
+    assert_eq!(result.rule_verification.unwrap().proved(), 2);
+
+    for (rules, reason) in [
+        ("  ∀x∈Number:x≥0\n  ∀x∈Number:x<x", "1 of 2 rule(s) refuted"),
+        (
+            "  ∀x∈Number:x≥0\n  □(A→◊B)",
+            "1 of 2 rule(s) could not be decided",
+        ),
+        ("  ∀x∈Number:Mystery(x)", "could not be decided"),
+        ("", "no ⟦Γ⟧ rules"),
+        ("  ∀x∈Number:x≥0\n  ∀x∈Number:x≥≥0", "could not be parsed"),
+    ] {
+        let result = strict(rules);
+        let error = result.error_message().unwrap_or_default();
+        assert!(!result.valid, "accepted: {rules}");
+        assert_eq!(result.tier, QualityTier::Reject);
+        assert!(error.contains(reason), "{rules}: {error}");
+    }
+}
+
+#[test]
+fn a_refuted_rule_fails_even_when_not_strict() {
+    let document = "𝔸5.1.t@2026-01-25\n⟦Γ:Rules⟧{\n  ∀x∈ℕ:x<x\n}\n⟦Ε⟧⟨δ≜0.9⟩\n";
+    assert!(!test_formal_verification(document, true).valid);
+}
+
+#[test]
+fn dropped_content_is_reported_without_formal_verification() {
+    let document = "𝔸5.1.t@2026-01-25\n⟦Ω:Meta⟧{\n  domain≜t\n}\n⟦Γ:Rules⟧{\n  ≥≥\n}\n⟦Ε⟧⟨δ≜0.9⟩\n";
+    let result = test_formal_verification(document, false);
+    assert!(!result.parse_errors.is_empty());
+    assert!(result
+        .warnings
+        .iter()
+        .any(|w| w.to_string().contains("content was dropped")));
+}
+
+/// #41: content the parser drops must not leave a document valid, at any level.
+#[test]
+fn partly_parsed_documents_are_rejected_unless_allowed() {
+    let document = r#"𝔸5.1.partial@2026-01-01
+⟦Ω:Meta⟧{
+  domain≜"t"
+}
+⟦Σ:Types⟧{
+  T≜ℕ
+}
+⟦Γ:Rules⟧{
+  ∀x∈:x<x
+}
+⟦Λ:Funcs⟧{
+  f≜λx.x
+}
+⟦Ε⟧⟨δ≜0.8;φ≜100;τ≜◊⁺⁺⟩"#;
+    let validate = |formal, strict_formal, partial| {
+        let mut config = ValidationConfig::default();
+        config.enable_formal_verification = formal;
+        config.strict_formal_verification = strict_formal;
+        config.allow_partial_parse = partial;
+        AispValidator::with_config(config).validate(document)
+    };
+
+    let result = validate(false, true, false);
+    assert!(!result.valid);
+    assert_eq!(result.tier, QualityTier::Reject);
+    assert!(!result.parse_errors.is_empty());
+    let error = result.error.unwrap().to_string();
+    assert!(
+        error.contains("could not be parsed") && error.contains("line 9"),
+        "{error}"
+    );
+    assert!(!validate(true, false, false).valid);
+
+    // Opting in accepts it, but still reports what was dropped.
+    let partial = validate(false, true, true);
+    assert!(partial.valid, "{:?}", partial.error);
+    assert!(!partial.parse_errors.is_empty());
+    // It never counts as formally verified.
+    assert!(!validate(true, true, true).valid);
 }

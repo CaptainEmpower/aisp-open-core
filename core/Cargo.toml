@@ -34,7 +34,7 @@ tokio = { version = "1.0", features = ["full"] }
 # CLI dependencies  
 clap = { version = "4.0", features = ["derive"] }
 colored = "2.0"
-indicatif = "0.17"
+indicatif = "0.18"
 
 # Analysis dependencies
 petgraph = "0.6"    # For dependency graphs

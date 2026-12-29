@@ -44,7 +44,7 @@ const FORMAL_COMPLIANT_DOCUMENT: &str = r#"
   validate≜λd.⌈⌉(δ(Γ?(∂(d))))
   δ≜λτ⃗.|{t∈τ⃗|t.k∈𝔄}|÷|{t∈τ⃗|t.k≢ws}|
   Ambig≜λD.1-|Parse_u(D)|/|Parse_t(D)|
-  bind≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  bind≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
 }
 
 ⟦Ε⟧⟨
@@ -333,7 +333,7 @@ fn test_binding_state_validation() {
 }
 
 ⟦Λ:Functions⟧{
-  bind≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  bind≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
   deterministic≜λb.∃!result:bind(inputs)≡result
 }
 
@@ -428,7 +428,7 @@ fn test_layer_dependency_proofs() {
 ⟦Θ:Proofs⟧{
   ∀L:Signal(L)≡L
   ∀p:tamper(𝒩)⇒SHA256(𝒩)≠ℋ.id⇒¬reach(p)
-  ∀ψ_*.∃t:ℕ.search terminates at t
+  ∀ψ_*.∃t:ℕ.terminates(search,t)
 }
 
 ⟦Ε⟧⟨

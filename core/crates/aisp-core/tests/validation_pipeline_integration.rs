@@ -214,7 +214,6 @@ fn test_complete_platinum_document() {
 }
 
 #[test]
-#[ignore = "#18: stricter syntax-error rejection not yet implemented"]
 fn test_document_with_syntax_errors() {
     let document = r#"𝔸5.1.ErrorTest@2026-01-25
 

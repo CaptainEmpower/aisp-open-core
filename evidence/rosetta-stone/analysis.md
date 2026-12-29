@@ -8,11 +8,14 @@ This document analyzes different AISP document formats and their validation scor
 |------|------|------|--------------|----------|--------|
 | bronze.aisp | 168B | ◊ Silver | 0.58 | 1.87 | ✓ Valid |
 | minimal.aisp | 195B | ◊⁺ Gold | 0.64 | 2.20 | ✓ Valid |
-| prose-minimal.aisp | 254B | ◊⁺ Gold | 0.67 | 1.89 | ✓ Valid |
+| prose-minimal.aisp | 259B | ◊⁺ Gold | 0.70 | 2.53 | ✓ Valid |
 | standard.aisp | 476B | ◊⁺⁺ Platinum | 1.00 | 2.68 | ✓ Valid |
 | prose-standard.aisp | 427B | ◊⁺⁺ Platinum | 1.00 | 2.79 | ✓ Valid |
-| prose-full.aisp | 2.3KB | ◊⁺⁺ Platinum | 1.00 | 1.43 | ✓ Valid |
+| prose-full.aisp | 2.3KB | ◊⁺⁺ Platinum | 1.00 | 1.48 | ✓ Valid |
 | spec.aisp | 8.2KB | ◊⁺⁺ Platinum | 1.00 | 0.34 | ✓ Valid |
+
+`prose-minimal.aisp` and `prose-full.aisp` were corrected to valid AISP in 2026-12 and
+measured again. Before that they were 254B, 0.67, 1.89 and 2.3KB, 1.00, 1.43.
 
 ## Tier Thresholds
 
@@ -113,6 +116,7 @@ Slightly enhanced minimal document with type annotations and explicit quantifica
 
 ### prose-minimal.aisp
 Example of minimal prose conversion with added AISP structure to meet validation requirements.
+Its rule was written out by hand, because the converter's output, shown above, is not valid AISP.
 
 ### standard.aisp
 Standard complexity document with well-defined types, rules, and functions.

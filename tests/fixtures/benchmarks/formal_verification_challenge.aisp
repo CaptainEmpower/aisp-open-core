@@ -1,7 +1,5 @@
-AISP 5.1
-name: "reference_md_formal_challenge"
-date: "2026-01-26"
-meta: "Comprehensive challenge for reference.md mathematical verification"
+𝔸5.1.reference_md_formal_challenge@2026-01-26
+;; Comprehensive challenge for reference.md mathematical verification
 
 ⟦Ω:MathematicalFoundations⟧{
   ;; Challenge: Ambiguity Calculation Verification
@@ -105,7 +103,7 @@ meta: "Comprehensive challenge for reference.md mathematical verification"
   }
 }
 
-⟦Φ:FeatureCompleteness⟧{
+⟦Θ:FeatureCompleteness⟧{
   ;; Challenge: Verify ALL 20 features are implemented and correct
   
   Feature_Catalog ≜ {
@@ -183,7 +181,7 @@ meta: "Comprehensive challenge for reference.md mathematical verification"
   }
 }
 
-⟦Ε:ErrorCases⟧{
+⟦Χ:ErrorCases⟧{
   ;; Adversarial challenges to break the verification system
   
   ;; Division by zero in ambiguity calculation
@@ -241,17 +239,17 @@ meta: "Comprehensive challenge for reference.md mathematical verification"
   
   ;; Consistency requirement
   ConsistencyAxiom ≜ {
-    ⊢ ¬(P ∧ ¬P) for any proposition P,
+    ⊢ ∀P: ¬(P ∧ ¬P),
     Challenge: Find_Contradiction_In_AISP_Spec,
     Expected: No_Contradictions_Found
   }
 }
 
 ;; Final verification directive
-⟦∎:Completeness⟧{
+⟦Θ:Completeness⟧{
   ;; The system must prove ALL of the above or fail gracefully
   
-  ∀Challenge ∈ {Ω, Π, Τ, Φ, Λ, Ε, Σ}: {
+  ∀Challenge ∈ {Ω, Π, Τ, Θ, Λ, Χ, Σ}: {
     Result(Challenge) ∈ {Proven, Disproven, Unknown} ∧
     Result(Challenge) ≠ CrashOrHang ∧
     (Result(Challenge) ≡ Unknown ⇒ Reason_Provided)

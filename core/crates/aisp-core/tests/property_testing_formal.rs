@@ -345,7 +345,6 @@ proptest! {
 
     /// Property: Complex type documents should extract appropriate properties
     #[test]
-    #[ignore = "#18/#14: blocked by parser grammar, not the extractor. The complex_type_document fixture uses type/lambda forms the grammar doesn't yet parse — tuple `(ℕ,𝔹)`, list `[ℕ]`, function `ℕ→𝔹` and constructor-enum `{Some(ℕ),None}` type-expressions, plus typed-lambda arrow forms like `λx:ℕ→x` (only untyped `λx.x` parses). One malformed definition fails the whole block (all-or-nothing recovery), so the Types/Funcs blocks are dropped and the extractor receives nothing. PropertyExtractor itself is correct (it emits a TypeSafety property per parsed type and enum-membership for set types). Needs the grammar extensions + per-definition recovery tracked in #14."]
     fn prop_complex_type_extraction(doc in complex_type_document()) {
         let mut extractor = PropertyExtractor::new();
         let parser = AispParser::new(doc.clone());

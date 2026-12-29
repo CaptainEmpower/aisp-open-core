@@ -295,7 +295,12 @@ impl ProductionZ3Verifier {
             params.set_u32("random_seed", seed as u32);
         }
 
-        solver.set_params(&params);
+        // Never run unbounded: if the limits are not accepted, do not query.
+        solver
+            .set_params(&params)
+            .map_err(|e| crate::error::AispError::Z3Error {
+                message: format!("solver rejected its resource limits: {e}"),
+            })?;
 
         // Parse and assert formula
         let result: AispResult<Z3PropertyResult> =
@@ -670,6 +675,14 @@ mod tests {
     fn test_verifier_creation() {
         let verifier = ProductionZ3Verifier::new();
         assert!(verifier.is_ok());
+    }
+
+    /// The configured limits must be ones Z3 accepts, or no query ever runs.
+    #[cfg(feature = "z3-verification")]
+    #[test]
+    fn test_solver_accepts_the_configured_limits() {
+        let verifier = ProductionZ3Verifier::new().unwrap();
+        assert!(verifier.verify_with_z3("true").is_ok());
     }
 
     #[test]

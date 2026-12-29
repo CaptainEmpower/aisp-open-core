@@ -57,6 +57,7 @@ pub mod satisfiability_checker;
 
 // Formal verification framework
 pub mod formal_verification;
+pub mod rule_verification; // Solver-backed verification of ⟦Γ⟧ rules
 
 // Advanced behavioral verification components
 pub mod performance_verification;

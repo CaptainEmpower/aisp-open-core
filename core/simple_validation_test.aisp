@@ -1,26 +1,22 @@
-AISP5.1.SimpleTest@2026-01-27
+𝔸5.1.SimpleTest@2026-01-27
 
-meta {
-  domain = "simple_test"
-  version = "1.0.0"
-  description = "Basic validation test document"
+⟦Ω:Meta⟧{
+  domain≜"simple_test"
+  version≜"1.0.0"
+  description≜"Basic validation test document"
 }
 
-types {
-  UserID = string
-  Status = enum { active, inactive }
+⟦Σ:Types⟧{
+  UserID≜𝕊
+  Status≜{active,inactive}
 }
 
-functions {
-  getUserStatus(user: UserID) -> Status {
-    if (user == "admin") return active
-    return inactive
-  }
+⟦Γ:Rules⟧{
+  ;; admin_always_active
+  ∀u∈UserID:u≡"admin"⇒getUserStatus(u)≡active
 }
 
-rules {
-  rule admin_always_active {
-    forall u: UserID => 
-      (u == "admin") -> (getUserStatus(u) == active)
-  }
+⟦Λ:Funcs⟧{
+  ;; UserID→Status
+  getUserStatus≜λuser:UserID.if user≡"admin" then active else inactive
 }

@@ -1,15 +1,15 @@
 # AISP Parser & Verifier
 
-**A Rust implementation that parses [AISP](#reference) documents and formally verifies them — turning AISP's "proof-carrying" promise into machine-checkable proofs.**
+**A Rust implementation that parses [AISP](#reference) documents and checks their `⟦Γ⟧` rules with the Z3 SMT solver.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-yellow.svg)](#license)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Z3](https://img.shields.io/badge/Verification-Z3-blue.svg)](https://github.com/Z3Prover/z3)
 
 This project provides two things the AISP language did not have on its own:
 
-1. **A parser** — a complete, spec-driven parser that turns raw AISP source text into a typed Abstract Syntax Tree.
-2. **A verifier / proof engine** — a formal verification pipeline that discharges AISP's invariants, constraints, and proof obligations to the [Z3 SMT solver](https://github.com/Z3Prover/z3), producing machine-checkable results rather than self-asserted claims.
+1. **A parser** — a spec-driven parser that turns raw AISP source text into a typed Abstract Syntax Tree.
+2. **A verifier / proof engine** — a pipeline that sends each `⟦Γ⟧` rule to the [Z3 SMT solver](https://github.com/Z3Prover/z3) and reports it as proved, refuted with a counterexample, or undecided.
 
 Our work **builds on** the original AISP specification (see [Reference](#reference)) — the language design and notation are taken from there. Everything in this repository is the *tooling* around that language: the parser, the type checker, and the verifier/proof system.
 
@@ -38,17 +38,55 @@ The upstream project defines *what* AISP is. This repository implements *how* to
 
 ### The Verifier / Proof Engine
 
-On top of the parsed AST, the verifier translates AISP constraints into SMT formulas and discharges them with Z3. It is organized as a layered pipeline so you can stop at any depth:
+The verifier runs on the parsed AST, at one of these levels:
 
 | Level | What it checks |
 |-------|----------------|
 | **Syntax** | Well-formed structure and grammar |
 | **Semantic** | Type checking and semantic analysis of definitions and rules |
-| **Relational** | Constraint solving and conflict detection across rules |
-| **Temporal** | Temporal-logic properties and model checking |
-| **Formal** | Full formal verification: SMT discharge, theorem proving, invariant discovery, soundness/completeness analysis |
+| **Relational**, **Temporal** | Currently the same as Semantic; the relational and temporal scores are heuristics |
+| **Formal** | Semantic, plus a Z3 verdict on every `⟦Γ⟧` rule |
 
-Supporting components include an SMT formula converter and generator, a theorem prover and proof search, invariant discovery/exporters, satisfiability checking, and tri-vector signal validation — all producing concrete, checkable verdicts instead of asserted ones.
+A document that cannot be parsed in full is invalid at every level, because the
+unread part was never checked. Each error is reported at its line and column, and
+`--allow-partial` accepts the rest of the document; the formal level rejects it
+regardless.
+
+The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md).
+Only part of the notation is also *modelled*. Statements outside that
+part, such as tuple types or `⊕` rules, are checked for form only, and blocks such as
+`⟦Θ⟧` and `⟦ℭ⟧` are read but what they state is not checked. A warning says so in both
+cases, and neither ever counts as formally verified.
+
+#### The formal level
+
+Each rule is negated and given to Z3. `unsat` means **proved**, `sat` means
+**refuted** (with a counterexample), and anything else is **unknown**. A document
+is valid at this level only if it parsed completely, has at least one rule, every rule
+was proved, and nothing outside `⟦Γ⟧` makes claims that were not checked. That
+includes invariants in `⟦Ω⟧`, such as `∀D∈AISP:Ambig(D)<0.02`, and `⊢` claims in `⟦Ε⟧`:
+only definitions such as `name≜…`, and `⊢ND∧CAT∧ΠΣ∧μ`, which names the logics a
+document assumes, are not claims. A definition takes the rest of its statement:
+`a≜b∧c` defines `a` as `b∧c` and claims nothing.
+
+The supported fragment is quantified linear and simple non-linear arithmetic over
+`ℕ ℤ ℝ`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in
+`⟦Λ⟧` or aliased in `⟦Σ⟧`. `⇒` and `⇔` cannot be mixed without parentheses. Rules using temporal operators, undefined predicates,
+division, record, enum or refinement types, or `if … then … else` are reported as
+unknown, never as proved. Subtraction on `ℕ` is integer subtraction (`2-3` is `-1`,
+not `0`), so check that this is the meaning you intend. Each rule has a time limit, which
+Z3 enforces itself and can overrun by several seconds or more on some non-linear
+rules, such as `(x*x)%4`, and on constants thousands of digits long.
+
+[`evidence/camel-lemmas`](evidence/camel-lemmas/README.md) holds lemmas with known
+answers, and CI requires the right verdict on all of them.
+
+#### Not implemented
+
+The crate also contains modules that are placeholders or research code: theorem-prover
+proof search, soundness proofs, concurrency and protocol analysis, tri-vector
+validation and the reference validator. Do not rely on their results. The
+[roadmap](ROADMAP.md) tracks them (#10–#17).
 
 ---
 
@@ -93,8 +131,8 @@ cargo run -p aisp-cli -- check path/to/spec.aisp
 # Analyze structure and metrics (symbols, complexity)
 cargo run -p aisp-cli -- analyze path/to/spec.aisp --symbols --complexity
 
-# Format / prettify a document
-cargo run -p aisp-cli -- format path/to/spec.aisp --in-place
+# Prove or refute every ⟦Γ⟧ rule with Z3 (exit status 1 unless all are proved)
+cargo run -p aisp-cli -- -l formal path/to/spec.aisp
 
 # List the validation levels described above
 cargo run -p aisp-cli -- levels
@@ -131,7 +169,8 @@ use aisp_core::validator; // run the verification pipeline
 
 ## License
 
-This repository is licensed under **MIT OR Apache-2.0** (see `LICENSE`).
+This repository is licensed under **MIT OR Apache-2.0**, at your option (see
+[`LICENSE`](LICENSE) for MIT and [`LICENSE-APACHE`](LICENSE-APACHE) for Apache-2.0).
 
 The AISP language specification it implements is the work of Bradley Ross; see
 the [upstream reference](#reference) for the specification's own terms and

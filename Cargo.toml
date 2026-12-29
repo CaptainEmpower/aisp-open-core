@@ -29,7 +29,7 @@ tokio = { version = "1.0", features = ["full"] }
 # CLI dependencies  
 clap = { version = "4.0", features = ["derive"] }
 colored = "2.0"
-indicatif = "0.17"
+indicatif = "0.18"
 
 # Analysis dependencies
 petgraph = "0.6"
@@ -39,9 +39,6 @@ uuid = { version = "1.0", features = ["v4"] }
 # Testing dependencies
 proptest = "1.0"
 assert_cmd = "2.0"
-
-# Z3 integration (optional in individual crates)
-z3 = "0.12"
 
 [profile.release]
 opt-level = 3

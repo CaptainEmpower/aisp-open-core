@@ -56,11 +56,12 @@
   canDelete≜λu.u.active∧isAdmin(u)
 
   ;; Main access function
-  checkAccess≜λu.λa.case a of
-    read→canRead(u)
-    write→canWrite(u)
-    delete→canDelete(u)
-    admin→isAdmin(u)
+  checkAccess≜λu.λa.case[
+    a≡read→canRead(u),
+    a≡write→canWrite(u),
+    a≡delete→canDelete(u),
+    a≡admin→isAdmin(u)
+  ]
 
   ;; Higher-order: role promotion
   promote≜λu.λr.u{role:=r}

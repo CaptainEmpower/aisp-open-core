@@ -1,5 +1,10 @@
 # Deployment Approval - Software Architecture Assessment
 
+> **Retracted (2026-12).** This approval was given while the verifier reported every rule as proved, false ones included (#33, #34). Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 **Assessment Authority**: Software Architect  
 **Assessment Date**: 2026-01-28  
 **System**: AISP Core - AI Specification Protocol Implementation  

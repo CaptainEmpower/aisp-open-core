@@ -331,7 +331,7 @@ AISP is a self-validating, proof-carrying protocol designed for high-density, lo
   ∴∀p:tamper(𝒩)⇒SHA256(𝒩)≠ℋ.id⇒¬reach(p)
   π:CAS addressing;content-hash mismatch blocks∎
   
-  ∴∀ψ_*.∃t:ℕ.search terminates at t
+  ∴∀ψ_*.∃t:ℕ.terminates(search,t)
   π:|Φ(B_t)|<|Φ(B_{t-1})|∨t=T;ghost shrinks∨timeout∎
   
   ∴∀p∈result:μ_r(p)≤τ

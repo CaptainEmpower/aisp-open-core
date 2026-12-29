@@ -293,7 +293,13 @@ impl SmtInterface {
             "timeout",
             self.config.timeout_ms.min(u32::MAX as u64) as u32,
         );
-        solver.set_params(&params);
+        // Never run unbounded: if the limits are not accepted, do not query.
+        if let Err(e) = solver.set_params(&params) {
+            return Ok(Z3PropertyResult::Unknown {
+                reason: format!("solver rejected its resource limits: {e}"),
+                partial_progress: 0.0,
+            });
+        }
 
         match build_and_check(formula, &solver) {
             Ok(SatResult::Unsat) => {
@@ -695,7 +701,9 @@ fn parse_real_literal(a: &str) -> Option<ast::Real> {
     };
     let frac_v: i64 = frac_part.parse().ok()?;
     let num = int_v.checked_mul(denom)?.checked_add(frac_v)?;
-    Some(ast::Real::from_rational(sign * num, denom))
+    // An exact quotient of integers rather than `Real::from_rational`, which needs
+    // `Z3_mk_real_int64`: Z3 4.8.12 (Debian/Ubuntu's libz3) does not export it.
+    Some(ast::Int::from_i64(sign * num).to_real() / ast::Int::from_i64(denom).to_real())
 }
 
 #[cfg(feature = "z3-verification")]
@@ -1166,6 +1174,24 @@ mod tests {
              (check-sat)";
         let result = interface.verify_smt_formula(formula).unwrap();
         assert!(matches!(result, Z3PropertyResult::Proven { .. }));
+    }
+
+    /// Decimal literals are exact, including beyond 32 bits.
+    #[cfg(feature = "z3-verification")]
+    #[test]
+    fn test_real_literals_are_exact() {
+        // (literal, n, d) with literal = n/d
+        for (literal, n, d) in [
+            ("0.5", 1, 2),
+            ("-0.25", -1, 4),
+            ("6349.090909090910", 634_909_090_909_091, 100_000_000_000),
+        ] {
+            let value = super::parse_real_literal(literal).unwrap();
+            let scaled = value * ast::Int::from_i64(d).to_real();
+            let solver = Solver::new();
+            solver.assert(scaled.eq(ast::Int::from_i64(n).to_real()).not());
+            assert_eq!(solver.check(), SatResult::Unsat, "{literal}");
+        }
     }
 
     /// The crucial soundness guarantee: a well-formed formula that uses

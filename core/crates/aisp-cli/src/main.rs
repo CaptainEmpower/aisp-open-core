@@ -4,8 +4,9 @@
 //! including syntax checking, semantic analysis, relational logic, temporal logic,
 //! and formal verification using Z3.
 
+use aisp_core::rule_verification::{RuleOutcome, RuleVerificationReport};
 use aisp_core::*;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::*;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -51,6 +52,11 @@ struct Cli {
     #[arg(short = 's', long = "strict")]
     strict: bool,
 
+    /// Accept documents that could only be parsed in part (dropped content is
+    /// still listed as warnings). The formal level rejects them regardless
+    #[arg(long = "allow-partial")]
+    allow_partial: bool,
+
     /// Include timing information
     #[arg(short = 't', long = "timing")]
     timing: bool,
@@ -59,12 +65,12 @@ struct Cli {
     #[arg(long = "include-ast")]
     include_ast: bool,
 
-    /// Enable formal verification with Z3
+    /// Enable formal verification with Z3 (same as `--level formal`)
     #[cfg(feature = "z3-verification")]
     #[arg(long = "formal-verification")]
     formal_verification: bool,
 
-    /// Z3 timeout in seconds
+    /// Z3 timeout in seconds, per rule. Z3 can overrun it on some non-linear rules and huge constants
     #[cfg(feature = "z3-verification")]
     #[arg(long = "z3-timeout", default_value = "30")]
     z3_timeout: u64,
@@ -90,6 +96,7 @@ enum Commands {
     /// Validate AISP document(s)
     Validate {
         /// Files to validate
+        #[arg(required = true)]
         files: Vec<PathBuf>,
 
         /// Stop on first error
@@ -112,9 +119,10 @@ enum Commands {
     /// Check syntax only (fast)
     Check {
         /// Files to check
+        #[arg(required = true)]
         files: Vec<PathBuf>,
     },
-    /// Format/prettify AISP document
+    /// Format/prettify AISP document (not implemented yet: always fails)
     Format {
         /// File to format
         file: PathBuf,
@@ -197,18 +205,78 @@ struct TemporalSummary {
 
 #[derive(Serialize, Deserialize)]
 struct FormalSummary {
+    /// `AllVerified`, `Refuted`, `Incomplete` or `NothingToVerify`
     status: String,
+    /// Number of `⟦Γ⟧` rules; proven + refuted + unknown
     properties_checked: usize,
     properties_proven: usize,
+    properties_refuted: usize,
+    properties_unknown: usize,
     verification_time_ms: u64,
+    rules: Vec<RuleSummary>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RuleSummary {
+    rule: String,
+    /// `proved`, `refuted` or `unknown`
+    outcome: String,
+    /// Counterexample, or why the rule was not decided
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+impl FormalSummary {
+    /// Every figure here comes from solver verdicts on the document's own rules.
+    fn new(report: &RuleVerificationReport, result: &aisp_core::ValidationResult) -> Self {
+        let status = if report.refuted() > 0 {
+            "Refuted"
+        } else if !result.parse_errors.is_empty() {
+            "Incomplete"
+        } else if report.rules.is_empty() {
+            "NothingToVerify"
+        // The document may also make claims that no rule covers.
+        } else if report.all_proved() && result.valid {
+            "AllVerified"
+        } else {
+            "Incomplete"
+        };
+        Self {
+            status: status.to_string(),
+            properties_checked: report.rules.len(),
+            properties_proven: report.proved(),
+            properties_refuted: report.refuted(),
+            properties_unknown: report.unknown(),
+            verification_time_ms: report.rules.iter().map(|r| r.time.as_millis() as u64).sum(),
+            rules: report
+                .rules
+                .iter()
+                .map(|r| {
+                    let (outcome, detail) = match &r.outcome {
+                        RuleOutcome::Proved => ("proved", None),
+                        RuleOutcome::Refuted { counterexample } => {
+                            ("refuted", Some(counterexample.clone()))
+                        }
+                        RuleOutcome::Unknown { reason } => ("unknown", Some(reason.clone())),
+                    };
+                    RuleSummary {
+                        rule: r.rule.clone(),
+                        outcome: outcome.to_string(),
+                        detail,
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    // Setup logging based on verbosity
-    setup_logging(&cli)?;
+    if cli.output.is_some() && matches!(cli.format, OutputFormat::Human | OutputFormat::Detailed) {
+        bail!("--output needs --format json or --format minimal");
+    }
 
     match cli.command {
         Some(Commands::Validate {
@@ -238,16 +306,10 @@ async fn main() -> Result<()> {
     }
 }
 
-/// Setup logging based on CLI options
-fn setup_logging(_cli: &Cli) -> Result<()> {
-    // For now, just handle verbosity flags
-    // In a full implementation, this would setup proper logging
-    Ok(())
-}
-
 /// Validate multiple files
 async fn validate_files(cli: &Cli, files: Vec<PathBuf>, fail_fast: bool) -> Result<()> {
-    if !cli.quiet {
+    // Machine-readable formats own stdout.
+    if !cli.quiet && matches!(cli.format, OutputFormat::Human | OutputFormat::Detailed) {
         println!("{} AISP Validator", "🔍".bold());
         println!();
     }
@@ -333,17 +395,17 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
     // Create validation config
     let mut config = ValidationConfig::default();
     config.strict_mode = cli.strict;
+    config.allow_partial_parse = cli.allow_partial;
     config.include_timing = cli.timing;
     config.include_ast = cli.include_ast;
     config.include_symbol_stats = true;
 
     // Set validation level
-    if let ValidationLevel::Formal = cli.level {
-        config.enable_formal_verification = true;
-        #[cfg(feature = "z3-verification")]
-        {
-            config.z3_timeout = Duration::from_secs(cli.z3_timeout);
-        }
+    config.enable_formal_verification = matches!(cli.level, ValidationLevel::Formal);
+    #[cfg(feature = "z3-verification")]
+    {
+        config.enable_formal_verification |= cli.formal_verification;
+        config.z3_timeout = Duration::from_secs(cli.z3_timeout);
     }
 
     let validator = AispValidator::with_config(config);
@@ -400,30 +462,10 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
         }
     }
 
-    if let Some(formal) = &validation_result.formal_verification {
-        // DeepVerificationResult has different fields - adapt accordingly
-        let verified_count = formal.verification_details.verified_components.len();
-        let failed_count = formal.verification_details.failed_verifications.len();
-        let total_components = verified_count + failed_count;
-
-        let status = if formal.overall_confidence > 0.9 {
-            "AllVerified".to_string()
-        } else if formal.overall_confidence > 0.5 {
-            "PartiallyVerified".to_string()
-        } else {
-            "VerificationFailed".to_string()
-        };
-
-        cli_result.formal_verification = Some(FormalSummary {
-            status,
-            properties_checked: total_components,
-            properties_proven: verified_count,
-            verification_time_ms: formal
-                .verification_details
-                .performance_metrics
-                .verification_time_ms,
-        });
-    }
+    cli_result.formal_verification = validation_result
+        .rule_verification
+        .as_ref()
+        .map(|report| FormalSummary::new(report, &validation_result));
 
     Ok(cli_result)
 }
@@ -513,14 +555,27 @@ fn output_human(cli: &Cli, results: &[CliValidationResult], detailed: bool) -> R
                     println!("    CTL Formulas: {}", temp.ctl_formulas);
                     println!("    Patterns: {}", temp.patterns_detected);
                 }
+            }
 
-                if let Some(formal) = &result.formal_verification {
-                    println!("  Formal Verification:");
-                    println!("    Status: {}", formal.status);
-                    println!(
-                        "    Properties: {}/{} proven",
-                        formal.properties_proven, formal.properties_checked
-                    );
+            if let Some(formal) = &result.formal_verification {
+                println!(
+                    "  Formal Verification: {} ({}/{} rules proved)",
+                    formal.status, formal.properties_proven, formal.properties_checked
+                );
+                for rule in &formal.rules {
+                    let mark = match rule.outcome.as_str() {
+                        "proved" => "✓".green(),
+                        "refuted" => "✗".red(),
+                        _ => "?".yellow(),
+                    };
+                    // On one line, so that a rule cannot print a verdict of its own.
+                    let text: Vec<_> = rule.rule.split_whitespace().collect();
+                    println!("    {} {}", mark, text.join(" "));
+                    if let Some(detail) = &rule.detail {
+                        println!("        {}: {}", rule.outcome, detail);
+                    }
+                }
+                if detailed {
                     println!("    Time: {}ms", formal.verification_time_ms);
                 }
             }
@@ -549,17 +604,19 @@ fn output_human(cli: &Cli, results: &[CliValidationResult], detailed: bool) -> R
 
 /// Output results in minimal format
 fn output_minimal(cli: &Cli, results: &[CliValidationResult]) -> Result<()> {
-    for result in results {
-        let status = if result.valid { "✓" } else { "✗" };
-        let line = format!(
-            "{} {} {}",
-            status,
-            result.file.display(),
-            result.tier_symbol
-        );
-        write_output(cli, &line)?;
-    }
-    Ok(())
+    let lines: Vec<String> = results
+        .iter()
+        .map(|result| {
+            let status = if result.valid { "✓" } else { "✗" };
+            format!(
+                "{} {} {}",
+                status,
+                result.file.display(),
+                result.tier_symbol
+            )
+        })
+        .collect();
+    write_output(cli, &lines.join("\n"))
 }
 
 /// Write output to file or stdout
@@ -578,18 +635,17 @@ fn write_output(cli: &Cli, content: &str) -> Result<()> {
 
 /// Analyze a single file in detail
 async fn analyze_file(cli: &Cli, file: PathBuf, _symbols: bool, _complexity: bool) -> Result<()> {
-    println!(
-        "{} Analyzing {}",
-        "🔬".bold(),
-        file.display().to_string().cyan()
-    );
-
-    // For now, just run detailed validation
     let mut detailed_cli = cli.clone();
-    detailed_cli.format = OutputFormat::Detailed;
+    if matches!(cli.format, OutputFormat::Human) {
+        detailed_cli.format = OutputFormat::Detailed;
+    }
 
-    validate_single_file(&detailed_cli, &file).await?;
-
+    let result = validate_single_file(&detailed_cli, &file).await?;
+    let valid = result.valid;
+    output_results(&detailed_cli, &[result])?;
+    if !valid {
+        std::process::exit(1);
+    }
     Ok(())
 }
 
@@ -604,9 +660,8 @@ async fn check_files(cli: &Cli, files: Vec<PathBuf>) -> Result<()> {
 
 /// Format AISP file
 async fn format_file(_cli: &Cli, _file: PathBuf, _in_place: bool) -> Result<()> {
-    // TODO: Implement AISP formatter
-    eprintln!("{} Formatting not yet implemented", "⚠️".yellow());
-    Ok(())
+    // Fail rather than exit 0 with the file untouched.
+    bail!("formatting is not implemented yet; the file was not changed")
 }
 
 /// Interactive validation mode
@@ -711,10 +766,10 @@ fn show_validation_levels() -> Result<()> {
             "5".cyan().bold(),
             "Formal".bold()
         );
-        println!("  • Z3 theorem proving");
-        println!("  • Property verification");
-        println!("  • Counterexample generation");
-        println!("  • Proof certificates");
+        println!("  • Each ⟦Γ⟧ rule is checked by giving Z3 its negation");
+        println!("  • False rules are reported with a counterexample");
+        println!("  • Rules outside the supported fragment are 'unknown'");
+        println!("  • Valid only if every rule is proved");
     }
 
     #[cfg(not(feature = "z3-verification"))]
@@ -739,6 +794,7 @@ impl Clone for Cli {
             output: self.output.clone(),
             level: self.level.clone(),
             strict: self.strict,
+            allow_partial: self.allow_partial,
             timing: self.timing,
             include_ast: self.include_ast,
             #[cfg(feature = "z3-verification")]

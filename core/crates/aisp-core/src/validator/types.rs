@@ -9,6 +9,7 @@ use crate::error::*;
 use crate::ghost_intent_validation::GhostIntentValidationResult;
 use crate::hebbian_learning::HebbianValidationResult;
 use crate::rossnet_scoring::RossNetValidationResult;
+use crate::rule_verification::RuleVerificationReport;
 use crate::semantic::{DeepVerificationResult, QualityTier};
 use crate::tri_vector_validation::TriVectorValidationResult;
 use crate::z3_verification::canonical_types::Z3VerificationResult;
@@ -30,7 +31,7 @@ pub struct ValidationConfig {
     pub include_symbol_stats: bool,
     /// Enable formal verification with Z3
     pub enable_formal_verification: bool,
-    /// Z3 verification timeout
+    /// Z3 verification timeout, per rule. The whole document gets ten times this.
     pub z3_timeout: Duration,
     /// Enable tri-vector signal validation
     pub enable_trivector_validation: bool,
@@ -44,8 +45,14 @@ pub struct ValidationConfig {
     pub enable_hebbian_learning: bool,
     /// Enable anti-drift protocol verification
     pub enable_anti_drift: bool,
-    /// Strict formal verification mode - failures cause validation to fail instead of warnings
+    /// Strict formal verification mode - failures cause validation to fail instead of warnings.
+    /// With `enable_formal_verification`, a document is then valid only if it parsed completely
+    /// and every `⟦Γ⟧` rule was proved. A refuted rule fails the document in either mode.
     pub strict_formal_verification: bool,
+    /// Accept a document even if the parser had to drop part of it; the result then
+    /// describes only what was read, and `parse_errors` lists the rest. Off by default.
+    /// Strict formal verification rejects such a document regardless.
+    pub allow_partial_parse: bool,
 }
 
 impl Default for ValidationConfig {
@@ -67,6 +74,7 @@ impl Default for ValidationConfig {
             enable_hebbian_learning: true,
             enable_anti_drift: true,
             strict_formal_verification: true, // Default to strict mode for sound verification
+            allow_partial_parse: false,
         }
     }
 }
@@ -104,8 +112,14 @@ pub struct ValidationResult {
     pub ast: Option<AispDocument>,
     /// Semantic analysis details
     pub semantic_analysis: Option<DeepVerificationResult>,
-    /// Formal verification results
+    /// Heuristic deep analysis run at the formal level. These are scores, not
+    /// proofs: for what was proved, see `rule_verification`.
     pub formal_verification: Option<DeepVerificationResult>,
+    /// Solver verdict on each `⟦Γ⟧` rule (when formal verification is enabled)
+    pub rule_verification: Option<RuleVerificationReport>,
+    /// Parse errors. The parser recovers by dropping what it cannot read, so if
+    /// this is non-empty the other results describe only part of the document.
+    pub parse_errors: Vec<String>,
     /// Tri-vector validation results
     pub trivector_validation: Option<TriVectorValidationResult>,
     /// Enhanced Z3 verification results
@@ -144,6 +158,8 @@ impl ValidationResult {
             ast: None,
             semantic_analysis: None,
             formal_verification: None,
+            rule_verification: None,
+            parse_errors: Vec::new(),
             trivector_validation: None,
             enhanced_z3_verification: None,
             ghost_intent_validation: None,
@@ -187,6 +203,8 @@ impl ValidationResult {
             ast,
             semantic_analysis: Some(analysis.clone()),
             formal_verification,
+            rule_verification: None,
+            parse_errors: Vec::new(),
             trivector_validation,
             enhanced_z3_verification,
             ghost_intent_validation,
@@ -200,6 +218,16 @@ impl ValidationResult {
                 .collect(),
             error: None,
         }
+    }
+
+    /// Mark an analysed document as invalid, keeping its analysis for reporting.
+    pub(super) fn reject(&mut self, error: AispError) {
+        self.valid = false;
+        self.tier = QualityTier::Reject;
+        self.tier_symbol = "⊘".to_string();
+        self.tier_name = "Reject".to_string();
+        self.tier_value = 0;
+        self.error = Some(error);
     }
 
     /// Check if document has acceptable quality

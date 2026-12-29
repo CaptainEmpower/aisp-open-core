@@ -66,7 +66,7 @@
   test_orthogonality≜λ.null(V_H∩V_S)∧null(V_L∩V_S)
   
   ;; Dimension analysis that reveals violation
-  dimension_check≜λ.dim(V_H⊕V_L⊕V_S)≟dim(V_H)+dim(V_L)+dim(V_S)
+  dimension_check≜λ.dim(V_H⊕V_L⊕V_S)≡dim(V_H)+dim(V_L)+dim(V_S)
 }
 
 ⟦Χ:Errors⟧{

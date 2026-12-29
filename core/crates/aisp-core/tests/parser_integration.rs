@@ -323,7 +323,7 @@ fn test_validation_integration() {
 }
 
 #[test]
-#[ignore = "#18: parser is intentionally lenient; recovery accepts this input. Stricter rejection pending consolidation"]
+#[ignore = "#18: a lone name is an expression in the specification's grammar; rejecting one needs name resolution"]
 fn test_invalid_syntax() {
     let input = r#"𝔸5.1.Invalid@2026-01-25
 

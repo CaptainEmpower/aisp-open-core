@@ -7,7 +7,9 @@ use crate::{
     ast::canonical::CanonicalAispDocument as AispDocument,
     error::{AispError, AispResult},
     invariant_discovery::InvariantDiscovery,
-    property_types::PropertyFormula,
+    invariant_types::{DiscoveredInvariant, InvariantType},
+    property_types::{AtomicFormula, FormulaStructure, PropertyFormula},
+    rule_verification::{verify_rules, RuleOutcome, RuleResult},
     satisfiability_checker::{SatisfiabilityChecker, SatisfiabilityConfig, SatisfiabilityResult},
     theorem_prover::TheoremProver,
 };
@@ -429,114 +431,98 @@ impl FormalVerifier {
         }
     }
 
-    /// Verify formal properties of an AISP document
+    /// Verify the `⟦Γ⟧` rules of an AISP document.
+    ///
+    /// Every rule is one property, decided by the solver on its negation (see
+    /// [`crate::rule_verification`]). Nothing else counts as a property: facts
+    /// derived from `⟦Σ⟧` hold by definition and say nothing about the rules.
+    ///
+    /// - `Verified`: at least one rule, and every rule proved.
+    /// - `Failed` / `PartiallyVerified`: some rule was refuted (its failure
+    ///   carries the counterexample), or only some rules were proved.
+    /// - `Incomplete`: nothing was proved or refuted, including the case of a
+    ///   document with no rules.
+    ///
+    /// `document` must be complete. A parser drops blocks it cannot read, so
+    /// check the parse errors first.
     pub fn verify(&mut self, document: &AispDocument) -> AispResult<VerificationResult> {
-        let verification_start = Instant::now();
+        let start = Instant::now();
+        let report = verify_rules(
+            document,
+            self.config.timeout_per_property,
+            self.config.total_timeout,
+        );
 
-        // Initialize result
-        let mut result = VerificationResult {
-            status: VerificationStatus::Error("Not yet verified".to_string()),
-            verified_invariants: Vec::new(),
-            proofs: Vec::new(),
-            model: None,
-            statistics: VerificationStatistics::default(),
-            warnings: Vec::new(),
-        };
-
-        // Discover invariants
-        let invariants = self.invariant_discovery.discover_invariants(document)?;
-
-        // Verify each discovered invariant
-        let mut verified_count = 0;
+        let mut verified_invariants = Vec::new();
         let mut failures = Vec::new();
-
-        for invariant in invariants {
-            match self.verify_invariant(&invariant) {
-                Ok(verified_invariant) => {
-                    verified_count += 1;
-                    result.verified_invariants.push(verified_invariant);
-                }
-                Err(e) => {
-                    let failure = VerificationFailure {
-                        property: format!("{:?}", invariant.formula),
-                        reason: FailureReason::ProofGenerationFailed,
-                        error_message: e.to_string(),
-                        suggestions: vec!["Check property syntax".to_string()],
+        let mut warnings = Vec::new();
+        for (index, rule) in report.rules.iter().enumerate() {
+            match &rule.outcome {
+                RuleOutcome::Proved => verified_invariants.push(proved_rule(index, rule)),
+                RuleOutcome::Refuted { counterexample } => failures.push(VerificationFailure {
+                    property: rule.rule.clone(),
+                    reason: FailureReason::Counterexample(counterexample.clone()),
+                    error_message: format!("Rule is false: {counterexample}"),
+                    suggestions: vec!["Correct the rule or add the missing hypothesis".to_string()],
+                    location: None,
+                }),
+                RuleOutcome::Unknown { reason } => {
+                    warnings.push(format!("Rule not verified: {} ({reason})", rule.rule));
+                    failures.push(VerificationFailure {
+                        property: rule.rule.clone(),
+                        // Without a query the rule never reached the solver.
+                        reason: if rule.query.is_some() {
+                            FailureReason::SolverError(reason.clone())
+                        } else {
+                            FailureReason::UnsupportedProperty
+                        },
+                        error_message: format!("Rule not verified: {reason}"),
+                        suggestions: vec![],
                         location: None,
-                    };
-                    failures.push(failure);
+                    });
                 }
             }
         }
 
-        // Check overall satisfiability
-        result.model = self.check_satisfiability(document)?;
-
-        // Update verification status
-        let total_properties = result.verified_invariants.len() + failures.len();
+        let verified_count = verified_invariants.len();
+        let total_count = report.rules.len();
         let failed_verifications = failures.len();
-        result.status = if failures.is_empty() {
+        let status = if report.all_proved() {
             VerificationStatus::Verified
         } else if verified_count > 0 {
             VerificationStatus::PartiallyVerified {
                 verified_count,
-                total_count: total_properties,
+                total_count,
                 failures,
             }
-        } else {
+        } else if report.refuted() > 0 {
             VerificationStatus::Failed(failures)
+        } else if total_count == 0 {
+            VerificationStatus::Incomplete("document has no ⟦Γ⟧ rules to verify".to_string())
+        } else {
+            VerificationStatus::Incomplete(format!(
+                "none of the {total_count} rule(s) could be decided"
+            ))
         };
 
-        // Update statistics
-        result.statistics = VerificationStatistics {
-            total_time: verification_start.elapsed(),
-            properties_checked: total_properties,
-            successful_verifications: verified_count,
-            failed_verifications,
-            time_per_method: HashMap::new(),
-            resource_usage: ResourceUsageMetrics::default(),
-            performance: PerformanceMetrics::default(),
-        };
-
-        Ok(result)
-    }
-
-    /// Verify a single invariant
-    fn verify_invariant(
-        &mut self,
-        invariant: &crate::invariant_types::DiscoveredInvariant,
-    ) -> AispResult<VerifiedInvariant> {
-        let start_time = Instant::now();
-
-        // Convert invariant to property formula
-        let property = PropertyFormula::from_invariant(invariant)?;
-
-        // Generate proof using theorem prover
-        let proof_tree = self.theorem_prover.prove_formula(&property)?;
-
-        // Create formal proof
-        let formal_proof = FormalProof {
-            id: format!("proof_{}", invariant.id),
-            statement: property,
-            proof_steps: self.extract_proof_steps(&proof_tree),
-            validation: ProofValidation::Valid,
-            generation_time: start_time.elapsed(),
-            complexity: ProofComplexity {
-                steps: 10, // Would be calculated from actual proof
-                logical_depth: 3,
-                axioms_used: 2,
-                lemmas_required: 1,
-                size_estimate: 100,
+        Ok(VerificationResult {
+            status,
+            proofs: verified_invariants
+                .iter()
+                .map(|v| v.proof.clone())
+                .collect(),
+            verified_invariants,
+            model: self.check_satisfiability(document)?,
+            statistics: VerificationStatistics {
+                total_time: start.elapsed(),
+                properties_checked: total_count,
+                successful_verifications: verified_count,
+                failed_verifications,
+                time_per_method: HashMap::new(),
+                resource_usage: ResourceUsageMetrics::default(),
+                performance: PerformanceMetrics::default(),
             },
-            method: VerificationMethod::AutomatedProof,
-        };
-
-        Ok(VerifiedInvariant {
-            invariant: invariant.clone(),
-            proof: formal_proof,
-            verification_confidence: 0.95,
-            verification_method: VerificationMethod::AutomatedProof,
-            verification_time: start_time.elapsed(),
+            warnings,
         })
     }
 
@@ -555,18 +541,58 @@ impl FormalVerifier {
             SatisfiabilityResult::Unknown(_) => Ok(None),
         }
     }
+}
 
-    /// Extract proof steps from proof tree
-    fn extract_proof_steps(&self, _proof_tree: &crate::proof_types::ProofTree) -> Vec<ProofStep> {
-        // Implementation would extract actual steps from proof tree
-        vec![ProofStep {
-            step_number: 1,
-            rule_name: "Assumption".to_string(),
-            premises: vec![],
-            conclusion: "Initial assumption".to_string(),
-            justification: "Given premise".to_string(),
-            dependencies: vec![],
-        }]
+/// Record of a rule whose negation the solver found unsatisfiable.
+fn proved_rule(index: usize, rule: &RuleResult) -> VerifiedInvariant {
+    let id = format!("rule_{index}");
+    let query = rule.query.clone().unwrap_or_default();
+    let statement = PropertyFormula {
+        structure: FormulaStructure::Atomic(AtomicFormula {
+            predicate: rule.rule.clone(),
+            terms: vec![],
+            type_signature: None,
+        }),
+        quantifiers: vec![],
+        free_variables: HashSet::new(),
+        predicates: HashSet::new(),
+        functions: HashSet::new(),
+        constants: HashSet::new(),
+    };
+    let method = VerificationMethod::SmtSolverVerification;
+    VerifiedInvariant {
+        invariant: DiscoveredInvariant::new(
+            id.clone(),
+            rule.rule.clone(),
+            statement.clone(),
+            InvariantType::LogicalInvariant,
+            1.0,
+        ),
+        proof: FormalProof {
+            id: format!("proof_{id}"),
+            statement,
+            proof_steps: vec![ProofStep {
+                step_number: 1,
+                rule_name: "SMT refutation".to_string(),
+                premises: vec![],
+                conclusion: rule.rule.clone(),
+                justification: format!("Z3 reports the negation unsatisfiable:\n{query}"),
+                dependencies: vec![],
+            }],
+            validation: ProofValidation::Valid,
+            generation_time: rule.time,
+            complexity: ProofComplexity {
+                steps: 1,
+                logical_depth: 1,
+                axioms_used: 0,
+                lemmas_required: 0,
+                size_estimate: query.len(),
+            },
+            method: method.clone(),
+        },
+        verification_confidence: 1.0,
+        verification_method: method,
+        verification_time: rule.time,
     }
 }
 
@@ -880,40 +906,6 @@ impl StatisticsCollector {
                 },
             },
         }
-    }
-}
-
-// Extension trait for PropertyFormula
-trait PropertyFormulaExt {
-    fn from_invariant(
-        invariant: &crate::invariant_types::DiscoveredInvariant,
-    ) -> AispResult<PropertyFormula>;
-}
-
-impl PropertyFormulaExt for PropertyFormula {
-    fn from_invariant(
-        invariant: &crate::invariant_types::DiscoveredInvariant,
-    ) -> AispResult<PropertyFormula> {
-        // Convert invariant to property formula
-        // This is a placeholder implementation
-        Ok(PropertyFormula {
-            structure: crate::property_types::FormulaStructure::Atomic(
-                crate::property_types::AtomicFormula {
-                    predicate: invariant.name.clone(),
-                    terms: vec![],
-                    type_signature: None,
-                },
-            ),
-            quantifiers: vec![],
-            free_variables: HashSet::new(),
-            predicates: {
-                let mut predicates = HashSet::new();
-                predicates.insert(invariant.name.clone());
-                predicates
-            },
-            functions: HashSet::new(),
-            constants: HashSet::new(),
-        })
     }
 }
 

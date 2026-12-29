@@ -184,7 +184,7 @@ fn test_quality_assessment() {
   ∀D∈AISP:Ambig(D)<0.02
 }
 ⟦Σ:Types⟧{
-  State≜{Initial Processing Final}
+  State≜{Initial,Processing,Final}
 }
 ⟦Γ:Rules⟧{
   ∀s:State→Valid(s)
@@ -230,7 +230,7 @@ fn test_backwards_compatibility() {
 }
 
 ⟦Σ:Types⟧{
-  Status≜{Active Inactive}
+  Status≜{Active,Inactive}
   Counter≜ℕ
 }
 

@@ -3,6 +3,6 @@
 
 ⟦Ω:Meta⟧{ ∀D:Ambig(D)<0.02 }
 ⟦Σ:Types⟧{ User≜⟨role:𝕊⟩ }
-⟦Γ:Rules⟧{ ∀ users, if admin⇒allow access }
+⟦Γ:Rules⟧{ ∀u∈User:u.role≡"admin"⇒allow(u) }
 ⟦Λ:Funcs⟧{ check≜λu.u.role≡"admin" }
 ⟦Ε⟧⟨δ≜0.45;τ≜◊⟩

@@ -46,8 +46,8 @@ Small, mechanical, high-leverage. Each item is a focused PR.
 | R-01 | Repo hygiene: remove committed `.rlib` binaries, resolve committed merge-conflict markers in `docs/examples/reference.md`, fix `WORKSPACE.md` drift | `git ls-files` contains no `.rlib`; no `<<<<<<<` markers in tracked files; WORKSPACE.md commands run as written | PR #3 |
 | R-02 | Z3 build prerequisite: Z3 proving **stays in default features** (maintainer decision, 2026-06-12 — proving is core; PR #5 closed); document the system Z3 requirement (`libz3-dev` / `brew install z3`) prominently | README/WORKSPACE document the prerequisite; CI provisions Z3 on every job; a checkout with Z3 installed builds and tests green | Planned |
 | R-03 | Fix npm validator test harness (`npm test` cannot resolve `test/`) | `npm test` discovers and runs tests with non-zero pass count | PR #4 |
-| R-04 | Add CI: Rust (Z3 provisioned on all jobs), fmt/clippy, npm validator | Workflow green on default branch; runs on all PRs | Planned |
-| R-05 | Fix end-to-end validation suite (8/11 failing at `end_to_end_validation.rs:94`) by fixing the actual cause, not the assertions | All 11 e2e tests pass with the root cause documented in the PR | Planned |
+| R-04 | Add CI: Rust (Z3 provisioned on all jobs), fmt/clippy, npm validator | Workflow green on default branch; runs on all PRs | Done — see `.github/workflows/ci.yml`; also runs the feature-gated suites, the known-answer corpus and `cargo audit` |
+| R-05 | Fix end-to-end validation suite (8/11 failing at `end_to_end_validation.rs:94`) by fixing the actual cause, not the assertions | All 11 e2e tests pass with the root cause documented in the PR | Done — one test is still ignored (#18) |
 
 ## Phase 1 — Honest claims
 
@@ -56,7 +56,7 @@ The README and reference docs must not state what the repository cannot demonstr
 | ID | Item | Acceptance criteria | Status |
 |----|------|---------------------|--------|
 | R-06 | Rewrite README/reference claims: present 40–65%, <2%, 97×, and +22% SWE-bench as hypotheses under validation or remove them; remove "mathematically proven" language; clarify the Harvard badge refers to an ALM capstone | No quantitative claim in README/docs without a linked artifact (data, harness, or citation) | Planned |
-| R-07 | Reconcile contradictory research docs: `VERIFICATION_SUCCESS_REPORT.md` ("MATHEMATICALLY PROVEN") vs `soundness_completeness_analysis.md` ("DO NOT RELY ON CURRENT VERIFICATION RESULTS") — keep the accurate one, retract or annotate the other | A single, consistent statement of verification status in `docs/research/` | Planned |
+| R-07 | Reconcile contradictory research docs: `VERIFICATION_SUCCESS_REPORT.md` ("MATHEMATICALLY PROVEN") vs `soundness_completeness_analysis.md` ("DO NOT RELY ON CURRENT VERIFICATION RESULTS") — keep the accurate one, retract or annotate the other | A single, consistent statement of verification status in `docs/research/` | Done — the reports in `docs/research/` that overstate it carry a retraction notice, as do the validation reports in `core/`. The ADRs in `core/docs/adr/` are kept as written, with a notice in their index |
 | R-08 | Replace hardcoded results in `reference_validator/feature_verification.rs` with real checks or explicit `NotImplemented` status | No verification path returns `smt_verified: true` from a constant | Planned |
 
 ## Phase 2 — Engineering consolidation
@@ -77,9 +77,9 @@ The phased plan in `docs/research/soundness_completeness_analysis.md` is the ref
 
 | ID | Item | Acceptance criteria | Status |
 |----|------|---------------------|--------|
-| R-14 | Define the decidable fragment of AISP that will be verified (syntax, basic types, bounded arithmetic); document exclusions (self-reference, recursive optimization) | Written fragment definition in `docs/research/` | Planned |
-| R-15 | Implement real SMT verification for the fragment: properties proven as **validity** (UNSAT of negation), never satisfiability presented as proof | Each verified property has a Z3 query checked into the repo with expected UNSAT result; CI runs them under the z3 feature | Planned |
-| R-16 | Resource bounds: timeouts and memory limits on all solver calls; `Unknown` is a first-class result | No unbounded solver invocation; timeout paths tested | Planned |
+| R-14 | Define the decidable fragment of AISP that will be verified (syntax, basic types, bounded arithmetic); document exclusions (self-reference, recursive optimization) | Written fragment definition in `docs/research/` | Done for `⟦Γ⟧` rules — see "The formal level" in the README |
+| R-15 | Implement real SMT verification for the fragment: properties proven as **validity** (UNSAT of negation), never satisfiability presented as proof | Each verified property has a Z3 query checked into the repo with expected UNSAT result; CI runs them under the z3 feature | Done for `⟦Γ⟧` rules (#33, #34) — `aisp-core/src/rule_verification`, checked in CI against `evidence/camel-lemmas`. Other modules still contain placeholder proofs (#11, #12) |
+| R-16 | Resource bounds: timeouts and memory limits on all solver calls; `Unknown` is a first-class result | No unbounded solver invocation; timeout paths tested | Partly done — `⟦Γ⟧` rules have time and size limits; no memory limit |
 
 ## Phase 4 — Empirical validation (science)
 

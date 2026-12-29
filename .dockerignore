@@ -1,0 +1,6 @@
+# Only what core/Dockerfile copies.
+*
+!Cargo.toml
+!Cargo.lock
+!core/crates
+**/target
