@@ -2,12 +2,14 @@
 
 ## Overview
 
-This directory contains formal specifications for detecting and preventing common security vulnerabilities using the AISP (AI Specification Protocol). The specifications provide language-agnostic, mathematically rigorous definitions of security patterns that can be used for:
+`tests/fixtures/security/cwe_patterns.aisp` specifies the safety properties behind five
+common vulnerabilities in AISP (AI Specification Protocol). The properties do not depend on
+a programming language and can serve as a reference for design and code review.
 
-- **Static Analysis Integration**: Enhance existing SAST tools with formal verification
-- **Dynamic Testing**: Generate security test cases from formal specifications  
-- **Code Review**: Automated security property verification
-- **Certification**: Formal proofs of security property compliance
+- **They are not proved.** `aisp-cli` checks the form and types of the specification. The
+  solver cannot decide its rules, so it has no formal verdict.
+- **They are not a scanner.** Nothing in this repository checks source code against them or
+  connects them to analysis tools.
 
 ## Supported CWE Patterns
 
@@ -41,16 +43,6 @@ This directory contains formal specifications for detecting and preventing commo
 - **Prevention**: Bounds checking before arithmetic, safe integer types
 
 ## Usage Examples
-
-### Static Analysis Integration
-
-```bash
-# Using with clang-static-analyzer
-aisp-verify --cwe-patterns=cwe_patterns.aisp --input=source_code/ --format=sarif
-
-# Integration with existing SAST tools
-aisp-verify --tool-integration=checkmarx --patterns=buffer_overflow,sql_injection
-```
 
 ### Language-Agnostic Verification
 
