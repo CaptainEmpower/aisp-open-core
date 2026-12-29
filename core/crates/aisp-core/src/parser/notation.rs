@@ -640,13 +640,15 @@ impl<'a> Reader<'a> {
             return false;
         }
         let mut depth = 0;
-        let mut annotated = false;
+        // The depth of a `:`, which governs what follows up to the end of its bracket.
+        let mut annotation = None;
         let takes_parameters = head[0].kind == Kind::Name;
         for (i, token) in head.iter().enumerate() {
             let text = self.text(token);
             let part_of_name = match token.kind {
                 Kind::Open(_) | Kind::Close(_) => {
                     depth += token.nesting();
+                    annotation = annotation.filter(|at| *at <= depth);
                     true
                 }
                 Kind::Name | Kind::Bar(_) | Kind::Postfix | Kind::Comma => true,
@@ -657,17 +659,22 @@ impl<'a> Reader<'a> {
                         && previous.is_some_and(|t| {
                             depth > 0
                                 || matches!(t.kind, Kind::Name | Kind::Close(_))
-                                || annotated && matches!(self.text(t), "^" | "×")
+                                || annotation.is_some() && matches!(self.text(t), "^" | "×")
                         })
                 }
                 _ if text == ":" => {
-                    annotated = true;
+                    annotation = annotation.or(Some(depth));
                     true
                 }
                 _ if text == "." => true,
-                _ if annotated && matches!(text, "→" | "×") => true,
+                _ if annotation.is_some() && matches!(text, "→" | "×") => true,
                 // Parameters, as in `f(n+1)≜…`, but nothing that can be false.
-                _ if (annotated || depth > 0) && takes_parameters && is_arithmetic(text) => true,
+                _ if (annotation.is_some() || depth > 0)
+                    && takes_parameters
+                    && is_arithmetic(text) =>
+                {
+                    true
+                }
                 _ if depth > 0 && takes_parameters && text == "∈" => {
                     tokens[i - 1].kind == Kind::Name
                 }
@@ -697,7 +704,7 @@ impl<'a> Reader<'a> {
             }
             let text = self.text(t);
             if text.starts_with(['≜', '≔']) || text.starts_with(":=") {
-                let in_record = open.last().is_some_and(|c| *c != '(');
+                let in_record = matches!(open.last(), Some('{' | '[' | '⟨' | '⟪'));
                 return !in_record && !(i > 1 && value[i - 2].kind == Kind::Let);
             }
             open.is_empty() && text.starts_with(['⊢', '⊨', '⊬', '⊭'])
@@ -1331,6 +1338,10 @@ mod tests {
             ("a≜{(,x} ⊢c", true),
             ("a≜λx.{(,x},b≜c", true),
             ("v:ℝ^3≜w", false),
+            ("(a:ℕ→ℕ,b)≜c", false),
+            ("f(x:ℝ)^2≜x*x+1", true),
+            ("f(x:ℕ)×y≜1", true),
+            ("a≜⌈0≜1⌉", true),
             ("f(x) 0≜1", false),
             ("(0)≜1", true),
             ("x:0→1≜3", true),

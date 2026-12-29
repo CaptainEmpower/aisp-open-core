@@ -238,6 +238,7 @@ fn a_built_in_symbol_cannot_be_redefined() {
         ("∅≜𝒰", "∀x∈ℤ:x∉∅"),
         ("≥≜lt", "∀x∈ℕ:x≥0"),
         ("x,≥≜lt", "∀x∈ℕ:x≥0"),
+        (".≜b", "∀x:ℕ.x≥0"),
     ] {
         let report = report(&[definition], &[], &[rule]);
         unknown(report.rules[0].outcome.clone(), "redefines");
