@@ -224,23 +224,14 @@ specification custom_cwe_pattern {
    This checks form and types. The patterns are not formally verified: `-l formal`
    rejects them, because the solver cannot decide them.
 
-3. **Read the Test Cases**: `tests/fixtures/security/cwe_patterns_test.txt` describes
-   safe and vulnerable cases for each pattern. It is not AISP, and no tool here runs it.
-
-4. **Integrate with Your Security Pipeline**:
-   ```bash
-   aisp-verify --patterns=cwe_patterns.aisp --source=./src/ --output=security_report.sarif
-   ```
-
 ## Contributing
 
 To add new CWE patterns or improve existing ones:
 
 1. Study the formal specification structure in `cwe_patterns.aisp`
-2. Add comprehensive test cases in `cwe_patterns_test.txt`  
-3. Ensure mathematical rigor in property definitions
-4. Test with multiple programming languages
-5. Validate against existing security tools
+2. Ensure mathematical rigor in property definitions
+3. Test with multiple programming languages
+4. Validate against existing security tools
 
 ## References
 
