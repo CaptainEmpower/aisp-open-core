@@ -11,224 +11,57 @@ a programming language and can serve as a reference for design and code review.
 - **They are not a scanner.** Nothing in this repository checks source code against them or
   connects them to analysis tools.
 
-## Supported CWE Patterns
+## Patterns
 
-### 🔴 **High Severity**
+| CWE | Vulnerability | Rule | What it requires |
+|-----|---------------|------|------------------|
+| [CWE-119](https://cwe.mitre.org/data/definitions/119.html) | Buffer overflow | `BoundsSafe` | An access stays within the capacity of its buffer |
+| [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | SQL injection | `SQLSafe` | A query is parameterized, or all its parameters are sanitized |
+| [CWE-362](https://cwe.mitre.org/data/definitions/362.html) | Race condition (TOCTOU) | `TOCTOUSafe` | A resource is used soon after it was checked, and not modified in between |
+| [CWE-190](https://cwe.mitre.org/data/definitions/190.html) | Integer overflow | `OverflowSafe` | A result stays within the bounds of its type |
+| [CWE-416](https://cwe.mitre.org/data/definitions/416.html) | Use after free | `UAFSafe` | Memory is accessed only while it is allocated |
 
-#### CWE-119: Buffer Overflow / Buffer Copy without Checking Size of Input
-- **Formal Property**: `memory_bounds_safety` - All memory accesses must be within allocated bounds
-- **Detection**: Out-of-bounds array access, unsafe string operations, stack overflow
-- **Prevention**: Bounds checking, safe buffer operations, capacity validation
+The specification also has safe versions of the operations, such as `SafeCopy` and
+`BuildQuery`, and temporal properties and invariants.
 
-#### CWE-89: SQL Injection  
-- **Formal Property**: `sql_injection_safety` - All user inputs must be properly sanitized or parameterized
-- **Detection**: String concatenation with user input, unescaped SQL metacharacters
-- **Prevention**: Parameterized queries, input validation, SQL escaping
+## Examples
 
-#### CWE-416: Use After Free
-- **Formal Property**: `use_after_free_safety` - No memory access after deallocation
-- **Detection**: Pointer dereference after free, double-free conditions
-- **Prevention**: Pointer nullification, scoped allocation, lifetime tracking
-
-### 🟡 **Medium Severity**
-
-#### CWE-362: Race Condition / Time-of-Check Time-of-Use (TOCTOU)
-- **Formal Property**: `toctou_prevention` - Check and use operations must be atomic
-- **Detection**: Non-atomic check-then-use patterns, unsynchronized shared access
-- **Prevention**: Atomic operations, proper synchronization, file handle caching
-
-#### CWE-190: Integer Overflow
-- **Formal Property**: `integer_overflow_safety` - Arithmetic operations must stay within type bounds
-- **Detection**: Signed overflow, unsigned wraparound, unsafe type conversions
-- **Prevention**: Bounds checking before arithmetic, safe integer types
-
-## Usage Examples
-
-### Language-Agnostic Verification
-
-The specifications work across multiple programming languages by focusing on abstract security properties:
+These show what the rules mean in real code. No tool here checks them.
 
 ```c
-// C/C++ - Buffer overflow detection
+// CWE-119
 char buffer[256];
-strcpy(buffer, user_input);  // ❌ Violates memory_bounds_safety
+strcpy(buffer, user_input);  // violates BoundsSafe if the input is too long
 
-// Secure version
 if (strlen(user_input) < sizeof(buffer)) {
-    strcpy(buffer, user_input);  // ✅ Verified safe by bounds check
+    strcpy(buffer, user_input);  // stays within the buffer
 }
 ```
 
-```java  
-// Java - SQL injection detection
-String query = "SELECT * FROM users WHERE id = " + userId;  // ❌ Violates sql_injection_safety
+```java
+// CWE-89
+String query = "SELECT * FROM users WHERE id = " + userId;  // violates SQLSafe
 
-// Secure version
 PreparedStatement stmt = conn.prepareStatement("SELECT * FROM users WHERE id = ?");
-stmt.setString(1, userId);  // ✅ Verified safe by parameterization
+stmt.setString(1, userId);  // parameterized
 ```
 
 ```rust
-// Rust - Use-after-free prevention (compile-time)
+// CWE-416: the Rust compiler rejects this
 let ptr = Box::new(42);
 drop(ptr);
-println!("{}", *ptr);  // ❌ Violates use_after_free_safety (caught by borrow checker)
+println!("{}", *ptr);
 ```
 
-### Formal Verification Examples
+## Validating the specification
 
-#### Buffer Overflow Prevention
-
-```aisp
-# Verify that all buffer operations are safe
-verify buffer_overflow_prevention {
-  forall(access: MemoryAccess) {
-    access.offset >= 0 &&
-    access.offset + access.length <= access.target_buffer.capacity
-  }
-}
+```bash
+cargo build --release --locked -p aisp-cli
+./target/release/aisp-cli tests/fixtures/security/cwe_patterns.aisp
 ```
 
-#### Temporal Security Properties
+This checks form and types. `-l formal` rejects the file, because the solver cannot decide
+its rules and does not check the claims in its other blocks.
 
-```aisp
-# TOCTOU prevention using temporal logic
-temporal_property secure_file_access {
-  G(file_check(f) -> F[0,100ms](atomic_file_use(f)))
-}
-```
-
-## Integration with Security Tools
-
-### Static Analysis Tools
-- **Clang Static Analyzer**: Enhanced with formal property checking
-- **SonarQube**: Custom rules based on CWE patterns  
-- **Checkmarx**: Formal verification integration
-- **Veracode**: Mathematical proof generation
-
-### Dynamic Analysis Tools  
-- **AddressSanitizer**: Runtime verification of memory safety properties
-- **ThreadSanitizer**: Race condition detection with formal guarantees
-- **Valgrind**: Enhanced with use-after-free formal verification
-
-### Formal Verification Tools
-- **CBMC**: Bounded model checking with CWE properties
-- **SeaHorn**: Horn clause verification for security properties
-- **SMACK**: LLVM bitcode verification with CWE patterns
-- **Dafny**: Specification language integration
-
-## Real-World Application Patterns
-
-### Web Application Security
-
-```aisp
-# Secure user authentication flow
-pattern secure_login {
-  input_validation(username, password) &&
-  parameterized_query(user_lookup) &&  
-  safe_password_comparison(hash_check)
-}
-```
-
-### System-Level Security
-
-```aisp  
-# Secure inter-process communication
-pattern secure_ipc {
-  message_size_validation(ipc_message) &&
-  atomic_message_transfer(shared_buffer) &&
-  proper_synchronization(access_control)
-}
-```
-
-## Verification Metrics
-
-### Coverage Analysis
-- **CWE Patterns Covered**: 5 high-impact vulnerabilities
-- **Test Cases**: 25+ comprehensive test scenarios
-- **Integration Tests**: Cross-pattern vulnerability detection
-- **Real-World Patterns**: 4 application security patterns
-
-### Tool Compatibility
-- **Programming Languages**: C/C++, Java, C#, Python, Rust, Go, JavaScript
-- **Static Analyzers**: 15+ commercial and open-source tools
-- **Dynamic Analyzers**: 8+ runtime verification tools  
-- **Formal Verifiers**: 6+ mathematical proof systems
-
-## Performance Considerations
-
-### Scalability
-- **Large Codebases**: Incremental verification support
-- **CI/CD Integration**: Fast verification for continuous security
-- **Parallel Analysis**: Multi-threaded property verification
-
-### Accuracy
-- **False Positive Reduction**: Advanced filtering based on formal properties
-- **Precision**: Mathematical proofs eliminate uncertainty
-- **Completeness**: Comprehensive coverage of vulnerability patterns
-
-## Advanced Features
-
-### Cross-Cutting Security Properties
-
-```aisp
-# Defense in depth verification
-global_invariant layered_security {
-  forall(critical_property: SecurityProperty) {
-    multiple_enforcement_layers(critical_property) &&
-    fail_safe_defaults(critical_property)
-  }
-}
-```
-
-### Custom CWE Pattern Development
-
-```aisp
-# Template for new CWE patterns
-specification custom_cwe_pattern {
-  meta {
-    cwe_id: "CWE-XXX"
-    severity: "high|medium|low"  
-    description: "Vulnerability description"
-  }
-  
-  invariant security_property {
-    // Formal specification of security requirement
-  }
-  
-  violation vulnerability_detected {
-    // Conditions that indicate vulnerability
-  }
-}
-```
-
-## Getting Started
-
-1. **Install AISP Tools**:
-   ```bash
-   cargo build --release --features z3-verification
-   ```
-
-2. **Validate the CWE Patterns**:
-   ```bash
-   ./target/release/aisp-cli tests/fixtures/security/cwe_patterns.aisp
-   ```
-   This checks form and types. The patterns are not formally verified: `-l formal`
-   rejects them, because the solver cannot decide them.
-
-## Contributing
-
-To add new CWE patterns or improve existing ones:
-
-1. Study the formal specification structure in `cwe_patterns.aisp`
-2. Ensure mathematical rigor in property definitions
-3. Test with multiple programming languages
-4. Validate against existing security tools
-
-## References
-
-- **CWE Database**: https://cwe.mitre.org/
-- **SARIF Specification**: https://sarifweb.azurewebsites.net/
-- **Formal Methods in Security**: Academic research papers
-- **Z3 SMT Solver**: https://github.com/Z3Prover/z3
-- **AISP Documentation**: Core specification and verification guide
+To add a pattern, define its types in `⟦Σ:Types⟧` and its rule in `⟦Γ:Rules⟧`, then validate
+the file again.
