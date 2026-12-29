@@ -217,15 +217,15 @@ specification custom_cwe_pattern {
    cargo build --release --features z3-verification
    ```
 
-2. **Run CWE Pattern Verification**:
+2. **Validate the CWE Patterns**:
    ```bash
-   ./target/release/aisp-cli validate cwe_patterns.aisp --level formal
+   ./target/release/aisp-cli tests/fixtures/security/cwe_patterns.aisp
    ```
+   This checks form and types. The patterns are not formally verified: `-l formal`
+   rejects them, because the solver cannot decide them.
 
-3. **Test Pattern Detection**:
-   ```bash  
-   ./target/release/aisp-cli validate cwe_patterns_test.aisp --level comprehensive
-   ```
+3. **Read the Test Cases**: `tests/fixtures/security/cwe_patterns_test.txt` describes
+   safe and vulnerable cases for each pattern. It is not AISP, and no tool here runs it.
 
 4. **Integrate with Your Security Pipeline**:
    ```bash
@@ -237,7 +237,7 @@ specification custom_cwe_pattern {
 To add new CWE patterns or improve existing ones:
 
 1. Study the formal specification structure in `cwe_patterns.aisp`
-2. Add comprehensive test cases in `cwe_patterns_test.aisp`  
+2. Add comprehensive test cases in `cwe_patterns_test.txt`  
 3. Ensure mathematical rigor in property definitions
 4. Test with multiple programming languages
 5. Validate against existing security tools
