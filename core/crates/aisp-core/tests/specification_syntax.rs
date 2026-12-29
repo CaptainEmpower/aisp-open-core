@@ -24,12 +24,7 @@ fn the_specification_parses() {
     let guide = repository_file("docs/user-guides/AI_GUIDE.md");
     let specification = &guide[guide.find("\n𝔸5.1.complete@").unwrap() + 1..];
     let result = RobustAispParser::new().parse(specification);
-    // The one statement in the specification that is an English sentence.
-    assert_eq!(
-        lines_with_errors(specification, &result),
-        ["∴∀ψ_*.∃t:ℕ.search terminates at t"],
-        "{result}"
-    );
+    assert!(result.errors.is_empty(), "{result}");
 
     let document = result.document.unwrap();
     assert_eq!(document.header.name, "complete");
@@ -67,6 +62,15 @@ fn the_reference_parses() {
         ],
         "{result}"
     );
+}
+
+#[test]
+fn the_example_documents_are_valid() {
+    for name in ["reference-formal", "comprehensive-reference"] {
+        let source = repository_file(&format!("docs/examples/{name}.aisp"));
+        let result = AispValidator::new().validate(&source);
+        assert!(result.valid, "{name}: {:?}", result.parse_errors);
+    }
 }
 
 const VALID: &str = "𝔸5.1.t@2026-01-01\nγ≔t\n⟦Ω:Meta⟧{\n  a≜\"b\"\n}\n⟦Σ:Types⟧{\n  T≜ℕ\n}\n\

@@ -52,9 +52,8 @@ unread part was never checked. Each error is reported at its line and column, an
 `--allow-partial` accepts the rest of the document; the formal level rejects it
 regardless.
 
-The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md),
-except where the specification does not follow its own grammar: one theorem there is an
-English sentence. Only part of the notation is also *modelled*. Statements outside that
+The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md).
+Only part of the notation is also *modelled*. Statements outside that
 part, such as tuple types or `⊕` rules, are checked for form only, and blocks such as
 `⟦Θ⟧` and `⟦ℭ⟧` are read but what they state is not checked. A warning says so in both
 cases, and neither ever counts as formally verified.
