@@ -65,10 +65,8 @@ cargo run --example basic
 - **Crates**: `aisp-core` (engine), `aisp-cli` (command-line tools)
 - **Features**:
   - Structural validation with tiered quality scoring
-  - Ambiguity heuristics and semantic analysis
-  - Z3 SMT integration (feature-gated, under active development)
-  - Protocol state machine analysis
-  - Concurrent behavior verification
+  - One parser that gives each statement a structure, or keeps it as text with a warning
+  - Z3 proof or refutation of the `⟦Γ⟧` rules (feature-gated)
 - **Target**: Formal methods research
 
 ### 2. **tools/validator/** - Cross-Platform
@@ -93,7 +91,6 @@ All crates use workspace-managed versions for consistency:
 - `clap` - CLI interface
 - `thiserror`/`anyhow` - Error handling
 - `tokio` - Async runtime
-- `uuid` - Unique identifiers
 
 ### Build Profiles
 

@@ -100,10 +100,16 @@ impl AispCodeBlockExtractor {
         let blocks = self.extract_aisp_blocks(content)?;
         let cleaned_markdown = self.remove_aisp_blocks(content);
 
+        let warnings = blocks
+            .iter()
+            .filter(|b| b.content.trim().is_empty())
+            .map(|b| format!("Empty AISP block at line {}", b.start_line))
+            .collect();
+
         let context = ExtractionContext {
             source_format: "markdown".to_string(),
             block_count: blocks.len(),
-            warnings: Vec::new(), // TODO: Collect warnings during extraction
+            warnings,
             cleaned_markdown: Some(cleaned_markdown),
         };
 
@@ -219,10 +225,8 @@ impl AispCodeBlockExtractor {
         let mut attributes = HashMap::new();
 
         // Simple attribute parsing - could be enhanced with proper parser
-        if let Some(attr_start) = fence_line.find('{') {
-            if let Some(attr_end) = fence_line.rfind('}') {
-                let attr_content = &fence_line[attr_start + 1..attr_end];
-
+        if let Some((_, after)) = fence_line.split_once('{') {
+            if let Some((attr_content, _)) = after.rsplit_once('}') {
                 for pair in attr_content.split(',') {
                     let pair = pair.trim();
                     if pair.contains('=') {
@@ -279,6 +283,14 @@ impl AispCodeBlockExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fence_with_unpaired_braces_does_not_panic() {
+        for fence in ["aisp}{", "aisp{", "aisp}", "aisp{}", "aisp{a=1}{"] {
+            let text = format!("# t\n```{fence}\n𝔸5.1.a@2026-01-01\n```\n");
+            let _ = crate::parser::MultiFormatParser::new().parse(&text);
+        }
+    }
 
     #[test]
     fn test_extract_single_aisp_block() {

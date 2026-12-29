@@ -5,6 +5,7 @@
 
 use crate::ast::canonical::{LogicalExpression, MetaValue};
 use crate::error::{AispError, AispResult};
+use crate::parser::model;
 use std::collections::HashMap;
 
 /// SRP-focused parser for meta block content
@@ -26,7 +27,10 @@ impl MetaContentParser {
 
     /// Parse meta value with type inference
     pub fn parse_meta_value(value_text: &str) -> MetaValue {
-        // Remove quotes if present
+        let quoted = value_text
+            .strip_prefix('"')
+            .and_then(|t| t.strip_suffix('"'))
+            .filter(|t| !t.contains('"'));
         let value_text = value_text.trim_matches('"');
 
         // Try parsing as number first
@@ -41,9 +45,16 @@ impl MetaContentParser {
             _ => {}
         }
 
+        // What is quoted is text, whatever it looks like.
+        if let Some(text) = quoted {
+            return MetaValue::String(text.to_string());
+        }
+
         // Check for logical expressions (contains logical operators)
         if Self::contains_logical_operators(value_text) {
-            return MetaValue::Constraint(Self::parse_simple_logical_expression(value_text));
+            let constraint = model::expression(value_text)
+                .unwrap_or_else(|| LogicalExpression::Raw(value_text.to_string()));
+            return MetaValue::Constraint(constraint);
         }
 
         // Check for list format [item1, item2, ...]
@@ -84,15 +95,6 @@ impl MetaContentParser {
             || text.contains('∨')
             || text.contains('¬')
             || text.contains("=>")
-            || text.contains("AND")
-            || text.contains("OR")
-    }
-
-    /// Parse simple logical expression (basic implementation)
-    fn parse_simple_logical_expression(text: &str) -> LogicalExpression {
-        // For now, treat complex logical expressions as raw text (tracked in #14)
-        // This can be enhanced with proper logical expression parsing
-        LogicalExpression::Raw(text.to_string())
     }
 
     /// Validate meta key format
@@ -146,6 +148,24 @@ mod tests {
                 "Vision".to_string(),
                 MetaValue::String("Test document".to_string())
             ))
+        );
+    }
+
+    #[test]
+    fn only_unquoted_values_are_formulas() {
+        for text in ["b∧c", "x ⇒ y", "[a,b]"] {
+            assert_eq!(
+                MetaContentParser::parse_meta_value(&format!("\"{text}\"")),
+                MetaValue::String(text.to_string())
+            );
+        }
+        let value = MetaContentParser::parse_meta_value("b∧c");
+        assert!(
+            matches!(
+                &value,
+                MetaValue::Constraint(LogicalExpression::Binary { .. })
+            ),
+            "{value:?}"
         );
     }
 

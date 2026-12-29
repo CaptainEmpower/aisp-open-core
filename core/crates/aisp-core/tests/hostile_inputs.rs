@@ -53,3 +53,34 @@ fn hostile_rules_are_rejected_quickly() {
         assert!(!result.valid, "{name} was reported as formally verified");
     }
 }
+
+/// Whatever the symbols, reading them ends without a panic.
+#[test]
+fn random_notation_is_read_without_a_panic() {
+    const SYMBOLS: &str = "x f T ℕ ℝ⁷⁶⁸ 𝒫( ( ) ⟨ ⟩ { } [ ] | ‖ , ; : . ≜ ≔ λ ∀ ∃! ∈ ∧ ∨ ¬ ⇒ ⇔ → \
+        ≡ < + - * / ^ ∘ ⊕ ∪ ² ⁿ □ ◊⁺ if then else case[ 1 0.5 \"s\" ' ⟦Γ⟧ ⊢ ∎ // #";
+    let symbols: Vec<&str> = SYMBOLS.split_whitespace().collect();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    let parser = aisp_core::parser::RobustAispParser::new();
+    for _ in 0..3_000 {
+        let mut statements = || {
+            let mut text = String::new();
+            for _ in 0..random(30) {
+                text += symbols[random(symbols.len())];
+                text += ["", "", " ", "\n"][random(4)];
+            }
+            text
+        };
+        let (types, functions) = (statements(), statements());
+        let source = document(&statements())
+            .replace("T≜ℕ", &format!("T≜{types}"))
+            .replace("f≜λx.x", &format!("f≜λx.{functions}"));
+        parser.parse(&source);
+    }
+}

@@ -16,7 +16,7 @@ default = ["std", "serde", "serde_json", "regex", "unicode-normalization", "z3-v
 # Core functionality
 std = []
 serde = ["dep:serde"]
-serde_json = ["dep:serde_json", "serde"]
+serde_json = ["serde"]  # Alias for backward compatibility
 
 # Text processing capabilities  
 regex = ["dep:regex"]
@@ -41,18 +41,13 @@ minimal = ["std", "serde"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 z3 = { version = "0.25.1", optional = true }
-uuid.workspace = true
-pest = "2.7"
-pest_derive = "2.7"
 regex = { version = "1.10", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
-num_cpus = "1.16"
 
 [dev-dependencies]
-tokio.workspace = true
+serde_json.workspace = true
 proptest.workspace = true
 
 # Test configuration
@@ -78,8 +73,6 @@ name = "security_regression"
 path = "tests/security_regression.rs"
 required-features = ["security"]
 
-[[example]]
-name = "trivector_demo"
-path = "examples/trivector_demo.rs"
+
 [lints]
 workspace = true

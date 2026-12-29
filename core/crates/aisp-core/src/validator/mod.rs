@@ -5,7 +5,6 @@
 //!
 //! This module is organized into focused sub-modules:
 //! - `types`: Core configuration and result types
-//! - `verification_methods`: Individual verification method implementations  
 //! - `structural_validator`: Document structure and required block validation
 //! - `engine`: Main validation orchestration engine
 
@@ -15,13 +14,11 @@ pub use self::structural_validator::{
     StructuralValidationConfig, StructuralValidationResult, StructuralValidator,
 };
 pub use self::types::{ValidationConfig, ValidationResult};
-pub use self::verification_methods::VerificationMethods;
 
 // Module declarations
 pub mod engine;
 pub mod structural_validator;
 pub mod types;
-pub mod verification_methods;
 
 // Convenience re-exports for backward compatibility
 pub use engine::AispValidator as Validator;
@@ -97,15 +94,6 @@ ambiguous_func ≜ λx.undefined_operation(x)
 
         assert!(validator.config().strict_mode);
         assert_eq!(validator.config().z3_timeout, Duration::from_secs(60));
-    }
-
-    #[test]
-    fn test_verification_methods_integration() {
-        let config = ValidationConfig::default();
-        let _methods = VerificationMethods::new(config);
-
-        // Test that verification methods can be created and used
-        // This is primarily a compilation test
     }
 
     #[test]

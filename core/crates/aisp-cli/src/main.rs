@@ -1,8 +1,7 @@
 //! AISP CLI - Command Line Interface for AI Symbolic Protocol Validation
 //!
-//! This tool provides comprehensive validation and analysis capabilities for AISP documents
-//! including syntax checking, semantic analysis, relational logic, temporal logic,
-//! and formal verification using Z3.
+//! Checks the syntax of AISP documents, scores their semantic density and verifies their
+//! `⟦Γ⟧` rules with Z3.
 
 use aisp_core::rule_verification::{RuleOutcome, RuleVerificationReport};
 use aisp_core::*;
@@ -14,19 +13,16 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "aisp")]
-#[command(version = "0.1.0")]
+#[command(version)]
 #[command(about = "AISP Validator - AI Symbolic Protocol analysis and validation")]
 #[command(long_about = "
-A comprehensive validation tool for AI Symbolic Protocol (AISP) 5.1 documents.
-Provides multi-level analysis from basic syntax checking to advanced formal verification.
+A validation tool for AI Symbolic Protocol (AISP) 5.1 documents.
 
 Features:
-  • Pure Rust implementation for maximum performance
-  • Multi-level validation (Syntax, Semantic, Relational, Temporal)
+  • Three validation levels (Syntax, Semantic, Formal)
   • Z3-based formal verification (optional)
   • Rich output formats (human, JSON, detailed)
   • Interactive mode for rapid development
@@ -53,7 +49,8 @@ struct Cli {
     strict: bool,
 
     /// Accept documents that could only be parsed in part (dropped content is
-    /// still listed as warnings). The formal level rejects them regardless
+    /// still listed as warnings, and δ still measures the whole text). The formal
+    /// level rejects them regardless
     #[arg(long = "allow-partial")]
     allow_partial: bool,
 
@@ -153,13 +150,9 @@ enum OutputFormat {
 enum ValidationLevel {
     /// Syntax checking only
     Syntax,
-    /// Syntax + semantic analysis
+    /// Syntax + a semantic density of at least 0.20 (Bronze)
     Semantic,
-    /// Semantic + relational logic (Level 4)
-    Relational,
-    /// Relational + temporal logic (Level 5)
-    Temporal,
-    /// Full formal verification
+    /// Semantic + every rule proved by Z3
     Formal,
 }
 
@@ -172,35 +165,15 @@ struct CliValidationResult {
     tier_symbol: String,
     tier_value: u8,
     delta: f64,
+    pure_density: f64,
     ambiguity: f64,
     document_size: usize,
     parse_time_ms: Option<u64>,
-    semantic_time_ms: Option<u64>,
     total_time_ms: Option<u64>,
     warnings: Vec<String>,
     errors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    relational_analysis: Option<RelationalSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    temporal_analysis: Option<TemporalSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     formal_verification: Option<FormalSummary>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RelationalSummary {
-    consistency_score: f64,
-    constraints_total: usize,
-    constraints_satisfied: usize,
-    conflicts: usize,
-}
-
-#[derive(Serialize, Deserialize)]
-struct TemporalSummary {
-    consistency_score: f64,
-    ltl_formulas: usize,
-    ctl_formulas: usize,
-    patterns_detected: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -273,6 +246,8 @@ impl FormalSummary {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    #[cfg(feature = "z3-verification")]
+    aisp_core::rule_verification::limit_solver_memory(1024);
 
     if cli.output.is_some() && matches!(cli.format, OutputFormat::Human | OutputFormat::Detailed) {
         bail!("--output needs --format json or --format minimal");
@@ -398,15 +373,16 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
     config.allow_partial_parse = cli.allow_partial;
     config.include_timing = cli.timing;
     config.include_ast = cli.include_ast;
-    config.include_symbol_stats = true;
 
     // Set validation level
     config.enable_formal_verification = matches!(cli.level, ValidationLevel::Formal);
     #[cfg(feature = "z3-verification")]
     {
         config.enable_formal_verification |= cli.formal_verification;
-        config.z3_timeout = Duration::from_secs(cli.z3_timeout);
+        config.z3_timeout = std::time::Duration::from_secs(cli.z3_timeout);
     }
+    config.require_density =
+        config.enable_formal_verification || !matches!(cli.level, ValidationLevel::Syntax);
 
     let validator = AispValidator::with_config(config);
     let validation_result = validator.validate(&source);
@@ -419,12 +395,10 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
         tier_symbol: validation_result.tier_symbol.clone(),
         tier_value: validation_result.tier_value,
         delta: validation_result.delta,
+        pure_density: validation_result.pure_density,
         ambiguity: validation_result.ambiguity,
         document_size: validation_result.document_size,
         parse_time_ms: validation_result.parse_time.map(|d| d.as_millis() as u64),
-        semantic_time_ms: validation_result
-            .semantic_time
-            .map(|d| d.as_millis() as u64),
         total_time_ms: validation_result.total_time.map(|d| d.as_millis() as u64),
         warnings: validation_result
             .warnings
@@ -436,31 +410,8 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
         } else {
             Vec::new()
         },
-        relational_analysis: None,
-        temporal_analysis: None,
         formal_verification: None,
     };
-
-    // Add analysis summaries based on validation level
-    if let Some(semantic) = &validation_result.semantic_analysis {
-        if let Some(rel_analysis) = &semantic.relational_analysis() {
-            cli_result.relational_analysis = Some(RelationalSummary {
-                consistency_score: rel_analysis.consistency_score,
-                constraints_total: rel_analysis.constraint_analysis.constraints.len(),
-                constraints_satisfied: rel_analysis.constraint_analysis.satisfied.len(),
-                conflicts: rel_analysis.conflict_analysis.conflicts.len(),
-            });
-        }
-
-        if let Some(temp_analysis) = &semantic.temporal_analysis() {
-            cli_result.temporal_analysis = Some(TemporalSummary {
-                consistency_score: temp_analysis.consistency_score,
-                ltl_formulas: temp_analysis.formula_analysis.formulas.len(),
-                ctl_formulas: temp_analysis.formula_analysis.formulas.len(), // Both use same formula set
-                patterns_detected: temp_analysis.pattern_analysis.patterns.len(),
-            });
-        }
-    }
 
     cli_result.formal_verification = validation_result
         .rule_verification
@@ -528,32 +479,6 @@ fn output_human(cli: &Cli, results: &[CliValidationResult], detailed: bool) -> R
                     if let Some(parse_ms) = result.parse_time_ms {
                         println!("    Parse: {}ms", parse_ms);
                     }
-                    if let Some(semantic_ms) = result.semantic_time_ms {
-                        println!("    Semantic: {}ms", semantic_ms);
-                    }
-                }
-            }
-
-            // Analysis results
-            if detailed {
-                if let Some(rel) = &result.relational_analysis {
-                    println!("  Relational Analysis:");
-                    println!("    Consistency: {:.3}", rel.consistency_score);
-                    println!(
-                        "    Constraints: {}/{} satisfied",
-                        rel.constraints_satisfied, rel.constraints_total
-                    );
-                    if rel.conflicts > 0 {
-                        println!("    Conflicts: {}", rel.conflicts.to_string().red());
-                    }
-                }
-
-                if let Some(temp) = &result.temporal_analysis {
-                    println!("  Temporal Analysis:");
-                    println!("    Consistency: {:.3}", temp.consistency_score);
-                    println!("    LTL Formulas: {}", temp.ltl_formulas);
-                    println!("    CTL Formulas: {}", temp.ctl_formulas);
-                    println!("    Patterns: {}", temp.patterns_detected);
                 }
             }
 
@@ -721,49 +646,23 @@ fn show_validation_levels() -> Result<()> {
         "1".cyan().bold(),
         "Syntax".bold()
     );
-    println!("  • Parse AISP document structure");
-    println!("  • Check Unicode symbol usage");
-    println!("  • Validate block organization");
+    println!("  • The whole document must be valid AISP 5.1 notation");
     println!();
 
     println!(
-        "{} {} - Semantic analysis",
+        "{} {} - Semantic density",
         "2".cyan().bold(),
         "Semantic".bold()
     );
-    println!("  • Type checking and inference");
-    println!("  • Symbol usage validation");
-    println!("  • Quality tier calculation (δ)");
-    println!("  • Ambiguity measurement");
-    println!();
-
-    println!(
-        "{} {} - Relational logic (Level 4)",
-        "3".cyan().bold(),
-        "Relational".bold()
-    );
-    println!("  • Set theory validation");
-    println!("  • Type relationship analysis");
-    println!("  • Constraint satisfaction");
-    println!("  • Dependency graph construction");
-    println!();
-
-    println!(
-        "{} {} - Temporal logic (Level 5)",
-        "4".cyan().bold(),
-        "Temporal".bold()
-    );
-    println!("  • Linear Temporal Logic (LTL)");
-    println!("  • Computation Tree Logic (CTL)");
-    println!("  • Model checking");
-    println!("  • Pattern recognition");
+    println!("  • Scores the document's blocks and operators (δ), which gives its tier");
+    println!("  • Valid from δ 0.20 (Bronze). δ does not say whether a document is true");
     println!();
 
     #[cfg(feature = "z3-verification")]
     {
         println!(
             "{} {} - Formal verification",
-            "5".cyan().bold(),
+            "3".cyan().bold(),
             "Formal".bold()
         );
         println!("  • Each ⟦Γ⟧ rule is checked by giving Z3 its negation");
@@ -776,7 +675,7 @@ fn show_validation_levels() -> Result<()> {
     {
         println!(
             "{} {} - Formal verification {}",
-            "5".cyan().bold(),
+            "3".cyan().bold(),
             "Formal".bold(),
             "(disabled - compile with z3-verification feature)".yellow()
         );

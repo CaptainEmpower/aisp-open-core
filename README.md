@@ -11,7 +11,7 @@ This project provides two things the AISP language did not have on its own:
 1. **A parser** — a spec-driven parser that turns raw AISP source text into a typed Abstract Syntax Tree.
 2. **A verifier / proof engine** — a pipeline that sends each `⟦Γ⟧` rule to the [Z3 SMT solver](https://github.com/Z3Prover/z3) and reports it as proved, refuted with a counterexample, or undecided.
 
-Our work **builds on** the original AISP specification (see [Reference](#reference)) — the language design and notation are taken from there. Everything in this repository is the *tooling* around that language: the parser, the type checker, and the verifier/proof system.
+Our work **builds on** the original AISP specification (see [Reference](#reference)) — the language design and notation are taken from there. Everything in this repository is the *tooling* around that language: the parser and the verifier.
 
 ---
 
@@ -29,7 +29,7 @@ The upstream project defines *what* AISP is. This repository implements *how* to
 
 ### The Parser
 
-`aisp-core` contains a from-scratch, spec-driven parser (`core/crates/aisp-core/src/parser`, with a [pest](https://pest.rs/) grammar) that:
+`aisp-core` contains a from-scratch, spec-driven parser (`core/crates/aisp-core/src/parser`) that:
 
 - Tokenizes and parses the full AISP block structure (`⟦Ω⟧`, `⟦Σ⟧`, `⟦Γ⟧`, `⟦Λ⟧`, `⟦Χ⟧`, `⟦Ε⟧`).
 - Builds a typed Abstract Syntax Tree (`ast/`) preserving definitions, rules, function signatures, and evidence blocks.
@@ -42,9 +42,8 @@ The verifier runs on the parsed AST, at one of these levels:
 
 | Level | What it checks |
 |-------|----------------|
-| **Syntax** | Well-formed structure and grammar |
-| **Semantic** | Type checking and semantic analysis of definitions and rules |
-| **Relational**, **Temporal** | Currently the same as Semantic; the relational and temporal scores are heuristics |
+| **Syntax** | The whole document is well-formed notation |
+| **Semantic** | Syntax, plus a semantic density of at least 0.20 (Bronze) |
 | **Formal** | Semantic, plus a Z3 verdict on every `⟦Γ⟧` rule |
 
 A document that cannot be parsed in full is invalid at every level, because the
@@ -53,10 +52,13 @@ unread part was never checked. Each error is reported at its line and column, an
 regardless.
 
 The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md).
-Only part of the notation is also *modelled*. Statements outside that
-part, such as tuple types or `⊕` rules, are checked for form only, and blocks such as
-`⟦Θ⟧` and `⟦ℭ⟧` are read but what they state is not checked. A warning says so in both
-cases, and neither ever counts as formally verified.
+Statements with one clear reading are also *modelled*, as a tree with the
+precedence the specification gives: rules, function bodies, and record, tuple,
+function, union, set and refinement types. The rest is checked for form only, such
+as `a<b<c`, `ℝ[0,1]`, `ℝ⁷⁶⁸:semantic` or `let … in …`. Blocks such as `⟦Θ⟧` and `⟦ℭ⟧`
+are read, but what they state is not checked. A warning says so in both cases, and a
+document that relies on them never counts as formally verified. A definition being
+modelled does not mean that the prover knows it: see the fragment below.
 
 #### The formal level
 
@@ -70,23 +72,32 @@ document assumes, are not claims. A definition takes the rest of its statement:
 `a≜b∧c` defines `a` as `b∧c` and claims nothing.
 
 The supported fragment is quantified linear and simple non-linear arithmetic over
-`ℕ ℤ ℝ`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in
+`ℕ ℤ ℝ`, `= ≡ ≠ ≢ < ≤ > ≥`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in
 `⟦Λ⟧` or aliased in `⟦Σ⟧`. `⇒` and `⇔` cannot be mixed without parentheses. Rules using temporal operators, undefined predicates,
 division, record, enum or refinement types, or `if … then … else` are reported as
 unknown, never as proved. Subtraction on `ℕ` is integer subtraction (`2-3` is `-1`,
 not `0`), so check that this is the meaning you intend. Each rule has a time limit, which
 Z3 enforces itself and can overrun by several seconds or more on some non-linear
-rules, such as `(x*x)%4`, and on constants thousands of digits long.
+rules, such as `(x*x)%4`, and on constants thousands of digits long. The CLI
+limits Z3 to 1 GB of memory; a rule that needs more is unknown. The library leaves the
+limit, which holds for a whole process, to the application: call
+`rule_verification::limit_solver_memory`.
 
 [`evidence/camel-lemmas`](evidence/camel-lemmas/README.md) holds lemmas with known
 answers, and CI requires the right verdict on all of them.
 
-#### Not implemented
+#### Quality tiers
 
-The crate also contains modules that are placeholders or research code: theorem-prover
-proof search, soundness proofs, concurrency and protocol analysis, tri-vector
-validation and the reference validator. Do not rely on their results. The
-[roadmap](ROADMAP.md) tracks them (#10–#17).
+The tier comes from the semantic density δ = 0.4 × (required blocks present ÷ 5) +
+0.6 × (binding operators ÷ 20, at most 1), the formula of the npm validator in
+[`tools/validator`](tools/validator) and of
+[`evidence/rosetta-stone`](evidence/rosetta-stone/analysis.md). It measures how formal
+a document looks, **not whether it is true or consistent**: a document whose rules
+contradict each other can be Platinum. Only the formal level checks the rules.
+
+`pure_density` is the share of symbols among the tokens, which is how the specification
+defines δ. It is in the JSON output but does not set the tier, because the specification itself
+would score below 0.20 on it.
 
 ---
 
@@ -128,8 +139,8 @@ cargo run -p aisp-cli -- validate path/to/spec.aisp
 # Fast syntax-only check (parser only)
 cargo run -p aisp-cli -- check path/to/spec.aisp
 
-# Analyze structure and metrics (symbols, complexity)
-cargo run -p aisp-cli -- analyze path/to/spec.aisp --symbols --complexity
+# Validate one document with detailed output
+cargo run -p aisp-cli -- analyze path/to/spec.aisp
 
 # Prove or refute every ⟦Γ⟧ rule with Z3 (exit status 1 unless all are proved)
 cargo run -p aisp-cli -- -l formal path/to/spec.aisp
@@ -149,17 +160,21 @@ both interactive use and CI integration.
 programmatically:
 
 ```rust
-use aisp_core::parser; // parse AISP source into a typed AST
-use aisp_core::validator; // run the verification pipeline
+use aisp_core::validator::{AispValidator, ValidationConfig};
 
-// See `core/crates/aisp-core/examples/` for runnable examples.
+let validator = AispValidator::with_config(ValidationConfig {
+    enable_formal_verification: true,
+    ..ValidationConfig::default()
+});
+let result = validator.validate(&source);
+println!("{} {:?}", result.valid, result.rule_verification);
 ```
 
 ## Repository Layout
 
 | Path | Contents |
 |------|----------|
-| `core/crates/aisp-core` | The parser, type checker, and verifier/proof engine |
+| `core/crates/aisp-core` | The parser and verifier |
 | `core/crates/aisp-cli` | Command-line interface |
 | `archive/aisp-rust` | Archived snapshot of the original `aisp` crate (excluded from the workspace) |
 | `docs/` | Architecture, development, and research notes |

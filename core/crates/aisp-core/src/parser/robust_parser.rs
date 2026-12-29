@@ -9,16 +9,13 @@ use crate::ast::canonical::{
     LambdaExpression, LogicalExpression, LogicalRule, MetaBlock, MetaEntry, RulesBlock,
     TypeDefinition, TypeExpression, TypesBlock,
 };
-use pest::Parser;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 // Import SRP content parsers
 use super::content::evidence_content::EvidenceEntry;
-use super::content::{
-    EvidenceContentParser, LambdaContentParser, LogicContentParser, MetaContentParser,
-    TypeContentParser,
-};
+use super::content::{EvidenceContentParser, MetaContentParser};
+use super::model;
 use super::notation::{self, defined_names, NotationError, Statement};
 use crate::rule_verification::is_built_in;
 
@@ -91,6 +88,11 @@ pub struct ParseResult {
     pub recovery_applied: bool,
     pub partial_success: bool,
     pub security_issues: Vec<SecurityIssue>,
+    /// How many statements were read, whether or not their meaning is analysed.
+    pub read_statements: usize,
+    /// How many statements were left out for an error. A missing bracket is an
+    /// error too, but leaves none out.
+    pub unread_statements: usize,
 }
 
 impl Default for ParseResult {
@@ -109,6 +111,8 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
+            unread_statements: 0,
         }
     }
 
@@ -121,6 +125,8 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
+            unread_statements: 0,
         }
     }
 
@@ -133,6 +139,8 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
+            unread_statements: 0,
         }
     }
 
@@ -303,138 +311,7 @@ pub enum SecuritySeverity {
     Critical,
 }
 
-//
-// MODULE: PEST GRAMMAR
-//
-
-/// Re-export pest types
-pub use pest::iterators::Pair;
-
-/// Enhanced inline grammar with comprehensive Unicode support
-#[derive(pest_derive::Parser)]
-#[grammar_inline = r##"
-WHITESPACE = _{ " " | "\t" | "\n" | "\r" }
-COMMENT = _{ ("//" | ";;" | "#") ~ (!"\n" ~ ANY)* }
-
-// Entry points. `notation` splits a document into blocks and statements; the
-// rules below say which of the statements can be modelled.
-document_header = { SOI ~ header }
-type_statement = { SOI ~ type_definition ~ EOI }
-rule_statement = { SOI ~ rule_definition ~ EOI }
-function_statement = { SOI ~ function_definition ~ EOI }
-
-// Header with version, identifier, and date
-header = { "𝔸" ~ version ~ "." ~ identifier ~ "@" ~ date }
-version = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
-identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_" | ".")+ }
-date = @{ ASCII_DIGIT{4} ~ "-" ~ ASCII_DIGIT{2} ~ "-" ~ ASCII_DIGIT{2} }
-
-type_definition = { identifier ~ "≜" ~ type_expression ~ ";"? }
-
-rule_definition = { logical_expr ~ ";"? }
-
-function_definition = { identifier ~ "≜" ~ lambda_expression ~ ";"? }
-
-// Enhanced expression types with Unicode mathematical symbols
-type_expression = {
-    power_type |
-    set_type_expr |
-    array_type |
-    basic_type |
-    identifier
-}
-// Sized array types such as `Integer[10]`.
-array_type = { (basic_type | identifier) ~ "[" ~ number ~ "]" }
-set_type_expr = { "{" ~ set_element ~ ("," ~ set_element)* ~ "}" }
-// Power sets such as `𝒫(ℕ)`.
-power_type = { "𝒫" ~ "(" ~ quant_type ~ ")" }
-set_element = @{ (!("," | "}") ~ ANY)+ }
-basic_type = { "ℕ" | "ℝ" | "ℂ" | "ℚ" | "ℤ" | "𝕊" | "𝔹" | "Unit" | "Natural" | "Boolean" }
-
-lambda_expression = {
-    "λ" ~ lambda_params ~ "." ~ logical_expr |
-    identifier
-}
-
-// Lambda parameters: a single param or a parenthesised tuple, each optionally
-// type-annotated (e.g. `x`, `x:Number`, `(a:Natural,b:Natural)`).
-lambda_params = {
-    "(" ~ typed_param ~ ("," ~ typed_param)* ~ ")" |
-    typed_param
-}
-typed_param = { lambda_param ~ (":" ~ quant_type)? }
-lambda_param = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
-
-// Enhanced logical expressions with Unicode operators
-// `quantified_expr` is reached only through `unary_expr`: a second route here
-// would make a failed parse exponential in the quantifier nesting.
-logical_expr = {
-    if_expr |
-    implication_expr
-}
-if_expr = { "if" ~ logical_expr ~ "then" ~ logical_expr ~ "else" ~ logical_expr }
-
-// `∀x:T→body`, `∀x:T.body`, or `∀a,b∈T,c∈U:body`.
-quantified_expr = {
-    quantifier ~ identifier ~ ":" ~ quant_type ~ ("→" | ".") ~ logical_expr |
-    quantifier ~ binder ~ ("," ~ binder)* ~ ":" ~ logical_expr
-}
-binder = { simple_identifier ~ ("," ~ simple_identifier)* ~ "∈" ~ quant_type }
-quant_type = { power_type | set_type_expr | basic_type | simple_identifier }
-simple_identifier = @{ (ASCII_ALPHANUMERIC | "-" | "_")+ }
-quantifier = { "∀" | "∃" }
-
-implication_expr = {
-    unary_expr ~ (implication_op ~ unary_expr)*
-}
-implication_op = { "→" | "⇒" | "↔" | "⇔" | "∧" | "∨" }
-
-// Prefix temporal ( □ ◊ ○ ) and negation ( ¬ ) operators, stackable as e.g. □◊.
-unary_expr = { unary_op* ~ (quantified_expr | comparison_expr) }
-unary_op = { "□" | "◊" | "○" | "◯" | "¬" | "￢" }
-
-comparison_expr = {
-    additive_expr ~ (comparison_op ~ unary_op* ~ additive_expr)*
-}
-comparison_op = {
-    "∈" | "∉" | "≡" | "⊆" | "⊇" | "=" | "≠" | "<" | ">" | "≤" | "≥"
-}
-
-additive_expr = {
-    multiplicative_expr ~ (("+" | "-" | "∪" | "∩") ~ multiplicative_expr)*
-}
-multiplicative_expr = {
-    primary_expr ~ (("*" | "/" | "%") ~ primary_expr)*
-}
-primary_expr = {
-    "(" ~ logical_expr ~ ")" |
-    power_type |
-    set_type_expr |
-    symbol_constant |
-    function_call |
-    array_access |
-    !keyword ~ identifier |
-    number
-}
-// Not names, or an incomplete `if` would be re-read as several separate rules.
-keyword = @{ ("if" | "then" | "else") ~ !name_char }
-name_char = _{ ASCII_ALPHANUMERIC | "-" | "_" | "." }
-
-symbol_constant = { "∅" | "⊤" | "⊥" | "ℕ" | "ℤ" | "ℝ" | "𝔹" }
-
-// Array indexing such as `a[i]`.
-array_access = { identifier ~ "[" ~ logical_expr ~ "]" }
-
-function_call = {
-    identifier ~ "(" ~ argument_list? ~ ")"
-}
-argument_list = {
-    logical_expr ~ ("," ~ logical_expr)*
-}
-
-// Primitives with Unicode support
-number = @{ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? }
-"##]
+/// Entry point kept for existing callers.
 pub struct AispParser;
 
 impl AispParser {
@@ -499,17 +376,15 @@ impl RobustAispParser {
                     recovery_applied: false,
                     partial_success: false,
                     security_issues: vec![security_issue],
+                    read_statements: 0,
+                    unread_statements: 0,
                 };
             }
         }
 
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
-        let header = AispParser::parse(Rule::document_header, input)
-            .ok()
-            .and_then(|mut pairs| pairs.next())
-            .and_then(|pair| pair.into_inner().next())
-            .map(|pair| (pair.as_span().end(), self.parse_header(pair)));
+        let header = parse_header(input);
         let (body_start, header) = match header {
             Some((end, header)) => (end, header),
             // The placeholder only gives the blocks a home: the error stops it
@@ -543,6 +418,8 @@ impl RobustAispParser {
         };
 
         let mut found = body.errors;
+        let mut unread = body.unread;
+        let mut read = 0;
         let mut claims = Vec::new();
         for statement in body.preamble {
             if statement.is_claim {
@@ -550,6 +427,9 @@ impl RobustAispParser {
             }
             if let Err(e) = add_declaration(&mut document.metadata, &statement) {
                 found.push(e);
+                unread += 1;
+            } else {
+                read += 1;
             }
         }
         let mut evidence_seen = false;
@@ -562,6 +442,7 @@ impl RobustAispParser {
         let mut used = String::new();
         for block in body.blocks {
             found.extend(block.errors);
+            unread += block.unread;
             let category = block.name.split(':').next().unwrap_or_default();
             // A second one would leave open which δ and τ the document claims.
             if category == "Ε" && std::mem::replace(&mut evidence_seen, true) {
@@ -569,8 +450,10 @@ impl RobustAispParser {
                     at: block.span.start,
                     message: "a document has one ⟦Ε⟧ block, and this is another".to_string(),
                 });
+                unread += block.statements.len();
                 continue;
             }
+            let statements = block.statements.len();
             match category {
                 "Ω" | "Σ" | "Γ" | "Λ" | "Ε" => {
                     let target = block_for(&mut document.blocks, category);
@@ -604,11 +487,16 @@ impl RobustAispParser {
                 "ℭ" | "ℜ" | "Θ" | "ℑ" | "Δ" | "Ι" | "Π" | "Τ" => {
                     not_checked.push((block.span.start, block.name))
                 }
-                _ => found.push(NotationError {
-                    at: block.span.start,
-                    message: format!("⟦{}⟧ is not an AISP block", block.name),
-                }),
+                _ => {
+                    unread += statements;
+                    found.push(NotationError {
+                        at: block.span.start,
+                        message: format!("⟦{}⟧ is not an AISP block", block.name),
+                    });
+                    continue;
+                }
             }
+            read += statements;
         }
         for (blocks, warning_type, status) in [
             (
@@ -718,27 +606,9 @@ impl RobustAispParser {
             recovery_applied: recovered,
             partial_success: recovered && has_content,
             security_issues: Vec::new(),
+            read_statements: read,
+            unread_statements: unread,
         }
-    }
-
-    /// Parse document header
-    fn parse_header(&self, pair: Pair<Rule>) -> DocumentHeader {
-        let mut header = DocumentHeader {
-            version: String::new(),
-            name: String::new(),
-            date: String::new(),
-            metadata: None,
-        };
-        for inner in pair.into_inner() {
-            let text = inner.as_str().to_string();
-            match inner.as_rule() {
-                Rule::version => header.version = text,
-                Rule::identifier => header.name = text,
-                Rule::date => header.date = text,
-                _ => {}
-            }
-        }
-        header
     }
 
     //
@@ -826,6 +696,49 @@ impl RobustAispParser {
             }
         })
     }
+}
+
+/// `𝔸version.name@YYYY-MM-DD`, with the offset at which it ends. Whitespace and
+/// comments may stand between its parts.
+fn parse_header(input: &str) -> Option<(usize, DocumentHeader)> {
+    fn skip_blank(mut text: &str) -> &str {
+        loop {
+            text = text.trim_start_matches([' ', '\t', '\n', '\r']);
+            if !["//", ";;", "#"].iter().any(|sign| text.starts_with(sign)) {
+                return text;
+            }
+            text = text.find('\n').map_or("", |end| &text[end..]);
+        }
+    }
+    fn digits(text: &str) -> usize {
+        text.bytes().take_while(u8::is_ascii_digit).count()
+    }
+    let rest = skip_blank(skip_blank(input).strip_prefix('𝔸')?);
+    let major = digits(rest);
+    let minor = digits(rest[major..].strip_prefix('.')?);
+    if major == 0 || minor == 0 {
+        return None;
+    }
+    let (version, rest) = rest.split_at(major + 1 + minor);
+    let rest = skip_blank(skip_blank(rest).strip_prefix('.')?);
+    let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let (name, rest) = rest.split_at(rest.find(|c| !is_name(c)).unwrap_or(rest.len()));
+    let rest = skip_blank(skip_blank(rest).strip_prefix('@')?);
+    let date = rest.get(..10)?;
+    let is_date = date.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 => b == b'-',
+        _ => b.is_ascii_digit(),
+    });
+    if name.is_empty() || !is_date {
+        return None;
+    }
+    let header = DocumentHeader {
+        version: version.to_string(),
+        name: name.to_string(),
+        date: date.to_string(),
+        metadata: None,
+    };
+    Some((input.len() - rest.len() + date.len(), header))
 }
 
 /// Format characters (Unicode category Cf), other characters that are drawn as
@@ -956,15 +869,29 @@ fn empty_evidence() -> AispBlock {
     })
 }
 
+/// Model the raw statements of `block` again, in place of what is there.
+pub(crate) fn model_statements(block: &mut AispBlock) {
+    let (empty, statements) = match block {
+        AispBlock::Meta(b) => (empty_meta(), &mut b.raw_entries),
+        AispBlock::Types(b) => (empty_types(), &mut b.raw_definitions),
+        AispBlock::Rules(b) => (empty_rules(), &mut b.raw_rules),
+        AispBlock::Functions(b) => (empty_functions(), &mut b.raw_functions),
+        AispBlock::Evidence(b) => (empty_evidence(), &mut b.raw_evidence),
+    };
+    let statements = std::mem::take(statements);
+    *block = empty;
+    for statement in &statements {
+        add_statement(block, statement);
+    }
+}
+
 /// Add a well-formed statement to its block. Returns whether it was modelled:
 /// one that was not is kept as text only.
 fn add_statement(block: &mut AispBlock, text: &str) -> bool {
-    // Comments are gone, so these are symbols, which the grammar would skip.
-    let has_comment_sign = ["//", "#", ";;"].iter().any(|sign| text.contains(sign));
-    let models = |rule| !has_comment_sign && AispParser::parse(rule, text).is_ok();
-    let definition = text
-        .split_once('≜')
-        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()));
+    let definition = || {
+        let (name, value) = text.split_once('≜')?;
+        Some((name.trim().to_string(), value.trim().to_string()))
+    };
     match block {
         AispBlock::Meta(meta) => {
             meta.raw_entries.push(text.to_string());
@@ -982,13 +909,12 @@ fn add_statement(block: &mut AispBlock, text: &str) -> bool {
         }
         AispBlock::Types(types) => {
             types.raw_definitions.push(text.to_string());
-            let modelled = models(Rule::type_statement);
-            let parsed = if modelled {
-                TypeContentParser::parse_type_definition(text)
-            } else {
-                definition
-                    .map(|(name, value)| (name, TypeExpression::Basic(BasicType::Custom(value))))
-            };
+            let modelled = model::type_definition(text);
+            let is_modelled = modelled.is_some();
+            let parsed = modelled.or_else(|| {
+                let (name, value) = definition()?;
+                Some((name, TypeExpression::Basic(BasicType::Custom(value))))
+            });
             if let Some((name, type_expr)) = parsed {
                 types.definitions.insert(
                     name.clone(),
@@ -999,38 +925,33 @@ fn add_statement(block: &mut AispBlock, text: &str) -> bool {
                     },
                 );
             }
-            modelled
+            is_modelled
         }
         AispBlock::Rules(rules) => {
             rules.raw_rules.push(text.to_string());
-            let modelled = models(Rule::rule_statement);
-            rules.rules.push(if modelled {
-                LogicContentParser::parse_logical_rule(text)
-            } else {
-                LogicalRule {
-                    quantifier: None,
-                    expression: LogicalExpression::Raw(text.to_string()),
-                    raw_text: text.to_string(),
-                    span: None,
-                }
-            });
-            modelled
+            let modelled = model::rule(text);
+            let is_modelled = modelled.is_some();
+            rules.rules.push(modelled.unwrap_or_else(|| LogicalRule {
+                quantifier: None,
+                expression: LogicalExpression::Raw(text.to_string()),
+                raw_text: text.to_string(),
+                span: None,
+            }));
+            is_modelled
         }
         AispBlock::Functions(functions) => {
             functions.raw_functions.push(text.to_string());
-            let modelled = models(Rule::function_statement);
-            let parsed = if modelled {
-                LambdaContentParser::parse_function_definition(text)
-            } else {
-                definition.map(|(name, value)| {
-                    let lambda = LambdaExpression {
-                        parameters: Vec::new(),
-                        body: LogicalExpression::Raw(value),
-                        span: None,
-                    };
-                    (name, lambda)
-                })
-            };
+            let modelled = model::function_definition(text);
+            let is_modelled = modelled.is_some();
+            let parsed = modelled.or_else(|| {
+                let (name, value) = definition()?;
+                let lambda = LambdaExpression {
+                    parameters: Vec::new(),
+                    body: LogicalExpression::Raw(value),
+                    span: None,
+                };
+                Some((name, lambda))
+            });
             if let Some((name, lambda)) = parsed {
                 functions.functions.push(FunctionDefinition {
                     name,
@@ -1039,7 +960,7 @@ fn add_statement(block: &mut AispBlock, text: &str) -> bool {
                     span: None,
                 });
             }
-            modelled
+            is_modelled
         }
         AispBlock::Evidence(evidence) => {
             evidence.raw_evidence.push(text.to_string());
@@ -1320,5 +1241,54 @@ mod tests {
 
         let success_result = ParseResult::success(doc);
         assert!(success_result.is_success());
+    }
+
+    const FULL: &str = "𝔸5.1.full@2026-01-01\nγ≔test\n⟦Ω:Meta⟧{\n  d≜\"t\"\n}\n\
+        ⟦Σ:Types⟧{\n  T≜ℕ\n}\n⟦Γ:Rules⟧{\n  ∀x∈T:x≥0\n  a∪b∩c\n}\n\
+        ⟦Λ:Funcs⟧{\n  f≜λx.x\n}\n⟦Ε⟧⟨δ≜0.8;φ≜100;τ≜◊⁺⁺⟩\n";
+
+    #[test]
+    fn modelling_a_document_again_changes_nothing() {
+        let document = RobustAispParser::new().parse(FULL).document.unwrap();
+        let mut again = document.clone();
+        again.parse_structured_data();
+        assert_eq!(again, document);
+        let json = serde_json::to_string(&document).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AispDocument>(&json).unwrap(),
+            document
+        );
+    }
+
+    #[test]
+    fn statements_left_out_are_counted() {
+        let count = |text: &str| RobustAispParser::new().parse(text).unread_statements;
+        assert_eq!(count(FULL), 0);
+        assert_eq!(count(FULL.trim_end().trim_end_matches('⟩')), 0);
+        assert_eq!(count(&FULL.replace("T≜ℕ", "T≜≜ℕ")), 1);
+        assert_eq!(count(&FULL.replace("⟦Σ:", "⟦Q:")), 1);
+        assert_eq!(count(&FULL.replace("γ≔test", "γ")), 1);
+        assert_eq!(count(&format!("{FULL}⟦Ε⟧⟨δ≜0.8;φ≜100⟩\n")), 2);
+        assert_eq!(count(&format!("{FULL}x≡x\n")), 1);
+    }
+
+    #[test]
+    fn a_header_is_read_in_all_its_forms() {
+        let (end, header) = parse_header("// a\n𝔸 // b\n5.1 .x-1.y\n;; c\n@ 2026-01-02 z").unwrap();
+        assert_eq!(header.version, "5.1");
+        assert_eq!(header.name, "x-1.y");
+        assert_eq!(header.date, "2026-01-02");
+        assert!(end > 0);
+        for text in [
+            "𝔸5.1.a@2026-1-02",
+            "𝔸5.1.a@2026/01/02",
+            "𝔸5.1.a@20260102ab",
+            "𝔸5.1.@2026-01-02",
+            "𝔸5.a@2026-01-02",
+            "𝔸5.1.a",
+            "5.1.a@2026-01-02",
+        ] {
+            assert!(parse_header(text).is_none(), "{text}");
+        }
     }
 }

@@ -154,3 +154,29 @@ fn unchecked_claims_are_not_reported_as_all_verified() {
         .failure()
         .stdout(contains("Incomplete").and(contains("AllVerified").not()));
 }
+
+/// `--formal-verification` is the formal level, whatever level is given with it.
+#[test]
+fn formal_verification_requires_the_density_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sparse.aisp");
+    std::fs::write(&file, "𝔸5.1.t@2026-01-01\n⟦Γ:Rules⟧{\n  ∀x∈ℕ:x≥0\n}\n").unwrap();
+    cli().args(["-l", "syntax"]).arg(&file).assert().success();
+    for args in [
+        &["-l", "formal"][..],
+        &["-l", "syntax", "--formal-verification"],
+    ] {
+        cli()
+            .args(args)
+            .arg(&file)
+            .assert()
+            .failure()
+            .stdout(contains("density"));
+    }
+    cli()
+        .args(["-l", "syntax", "-f", "json"])
+        .arg(&file)
+        .assert()
+        .success()
+        .stdout(contains("pure_density"));
+}

@@ -16,7 +16,7 @@ opt-level = 2
 
 # Workspace package defaults
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Sylvan Ravinet (https://github.com/sravinet)"]
 license = "MIT OR Apache-2.0"
@@ -35,11 +35,6 @@ tokio = { version = "1.0", features = ["full"] }
 clap = { version = "4.0", features = ["derive"] }
 colored = "2.0"
 indicatif = "0.18"
-
-# Analysis dependencies
-petgraph = "0.6"    # For dependency graphs
-chrono = "0.4"      # For timing analysis
-uuid = { version = "1.0", features = ["v4"] }  # For proof certificate IDs
 
 # Optional Z3 bindings (defined in individual crates)
 # z3 = { version = "0.11", optional = true }  # Commented out as workspace deps cannot be optional

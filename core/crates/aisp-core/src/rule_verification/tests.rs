@@ -373,3 +373,12 @@ fn set_counterexamples_show_only_the_rule_variables() {
     assert!(counterexample.starts_with("a = "), "{counterexample}");
     assert!(!counterexample.contains('{'), "{counterexample}");
 }
+
+#[cfg(feature = "z3-verification")]
+#[test]
+fn a_memory_limit_is_the_applications_to_set() {
+    limit_solver_memory(2048);
+    assert_eq!(outcome("0≡0"), RuleOutcome::Proved);
+    let limit = z3::get_global_param("memory_max_size");
+    assert_eq!(limit.as_deref(), Some("2048"));
+}

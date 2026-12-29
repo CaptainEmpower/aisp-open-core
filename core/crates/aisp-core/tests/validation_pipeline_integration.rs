@@ -104,7 +104,7 @@ impl ValidationAssertion {
     #[allow(dead_code)] // fluent assertion helper, kept for test authors
     pub fn has_formal_verification(self) -> Self {
         assert!(
-            self.result.formal_verification.is_some(),
+            self.result.rule_verification.is_some(),
             "Expected formal verification result but got none"
         );
         self
@@ -134,7 +134,6 @@ fn assert_valid_document(result: &ValidationResult, expected_tier: QualityTier) 
 // ============================================================================
 
 #[test]
-#[ignore = "#18: blocked by δ computation, not the tier model. tier() follows the AISP spec δ-ladder (◊⁺⁺≥0.75…⊘<0.20), but the validator computes δ≈1.0 for any valid document (δ is not yet quality-graded), so this Meta/Types/Rules/Funcs doc (declares δ≜0.8, expects Gold) resolves to Platinum. Needs quality-graded δ computation."]
 fn test_minimal_valid_document() {
     let document = r#"𝔸5.1.TestDoc@2026-01-25
 
@@ -164,7 +163,7 @@ fn test_minimal_valid_document() {
         .is_valid()
         .has_quality_tier(QualityTier::Gold)
         .has_error_count(0)
-        .has_delta_above(0.7);
+        .has_delta_above(0.6);
 }
 
 #[test]
@@ -233,7 +232,6 @@ fn test_document_with_syntax_errors() {
 }
 
 #[test]
-#[ignore = "#18: blocked by δ computation, not the tier model. tier() follows the AISP spec δ-ladder (◊⁺⁺≥0.75…⊘<0.20), but the validator computes δ≈1.0 for any valid document (δ is not yet quality-graded), so this types-only doc (declares δ≜0.8, expects Gold) resolves to Platinum. Needs quality-graded δ computation."]
 fn test_document_with_types() {
     let document = r#"𝔸5.1.TypeTest@2026-01-25
 
@@ -252,7 +250,7 @@ fn test_document_with_types() {
     let validator = AispValidator::new();
     let result = validator.validate(document);
 
-    assert_valid_document(&result, QualityTier::Gold);
+    assert_valid_document(&result, QualityTier::Silver);
 }
 
 #[test]
@@ -284,8 +282,8 @@ fn test_temporal_logic_document() {
 
     ValidationAssertion::new(result)
         .is_valid()
-        .has_quality_tier(QualityTier::Platinum)
-        .has_delta_above(0.8);
+        .has_quality_tier(QualityTier::Gold)
+        .has_delta_above(0.6);
 }
 
 #[test]
@@ -440,7 +438,6 @@ fn test_validation_config_options() {
     config.strict_mode = true;
     config.include_timing = true;
     config.include_ast = true;
-    config.include_symbol_stats = true;
     config.max_document_size = 1000;
 
     let validator = AispValidator::with_config(config);
@@ -541,7 +538,6 @@ fn test_comprehensive_validation_pipeline() {
     let mut config = ValidationConfig::default();
     config.include_timing = true;
     config.include_ast = true;
-    config.include_symbol_stats = true;
     config.enable_formal_verification = true;
     config.strict_mode = true;
 

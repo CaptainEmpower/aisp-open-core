@@ -1,11 +1,11 @@
 // Parser module for security-hardened AISP parsing
-// Implements ADR-022: Pest Parser Migration for Robustness
 // Extended by ADR-023: Multi-Format Parser Architecture
 // Consolidated SRP-compliant parser architecture with multi-format support
 
 pub mod aisp_extractor;
 pub mod content;
 pub mod format_detection;
+mod model;
 pub mod multi_format;
 pub(crate) mod notation;
 pub mod robust_parser;
@@ -22,10 +22,7 @@ pub use unicode_support::{
 };
 
 // SRP content parsers (for internal use by robust_parser)
-pub use content::{
-    EvidenceContentParser, LambdaContentParser, LogicContentParser, MetaContentParser,
-    TypeContentParser,
-};
+pub use content::{EvidenceContentParser, MetaContentParser};
 
 // Multi-format parser architecture (ADR-023)
 pub use format_detection::{DocumentFormat, FormatAnalysis, FormatComplexity, FormatDetector};

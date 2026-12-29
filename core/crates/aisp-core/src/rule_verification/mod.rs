@@ -13,7 +13,7 @@
 //!
 //! - Quantifiers `∀`/`∃` over `ℕ ℤ ℝ 𝔹`, `𝒫(T)` of those, and `⟦Σ⟧` aliases;
 //!   every variable must be bound.
-//! - `¬ ∧ ∨ ⇒ ⇔`, `= ≡ ≠ < ≤ > ≥`, `+ - *`, `%` by a positive literal,
+//! - `¬ ∧ ∨ ⇒ ⇔`, `= ≡ ≠ ≢ < ≤ > ≥`, `+ - *`, `%` by a positive literal,
 //!   `∈ ∉ ⊆ ∪ ∩ ∅`, and calls to non-recursive `⟦Λ⟧` definitions.
 //! - `ℕ` subtraction is integer subtraction (`2-3` is `-1`).
 //!
@@ -140,6 +140,16 @@ fn verify_rule(
         check(&query, budget)
     };
     (outcome, Some(query.smt))
+}
+
+/// Limit the memory Z3 may use, in megabytes. A query that needs more is unknown.
+///
+/// Z3 has one limit for the whole process: it covers all threads together, and any
+/// other use of Z3. So this crate never sets it by itself; an application that reads
+/// documents it does not trust should, once, before the first verification.
+#[cfg(feature = "z3-verification")]
+pub fn limit_solver_memory(megabytes: u32) {
+    z3::set_global_param("memory_max_size", &megabytes.to_string());
 }
 
 #[cfg(feature = "z3-verification")]

@@ -1,6 +1,6 @@
 # Results: 2026-12-28
 
-**Verdict: the verifier passes the experiment.** The CLI and `FormalVerifier` both give
+**Verdict: the verifier passes the experiment.** The CLI and the library (`verify_rules`) both give
 all 18 lemmas their known verdicts, in agreement with `ground-truth.sh`. `⟦Γ⟧` rules now
 go to Z3 (`aisp-core/src/rule_verification`): the negation is asserted, `unsat` is
 proved, `sat` is refuted with a counterexample, and anything else is unknown. CI runs

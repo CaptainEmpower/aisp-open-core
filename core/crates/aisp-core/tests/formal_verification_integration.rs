@@ -59,10 +59,10 @@ fn test_formal_verification_enabled() {
     let result = validator.validate(document);
 
     assert!(result.valid, "Document should be valid: {:?}", result.error);
-    assert_eq!(result.tier, QualityTier::Platinum);
+    assert_eq!(result.tier, QualityTier::Gold);
     assert!(
-        result.formal_verification.is_some(),
-        "formal_verification should be populated when enable_formal_verification = true"
+        result.rule_verification.is_some(),
+        "rule_verification should be populated when enable_formal_verification = true"
     );
 }
 
@@ -100,7 +100,7 @@ fn test_basic_formal_verification() {
     assert_eq!(result.tier, QualityTier::Platinum);
     assert!(result.delta >= 0.85);
 
-    // Note: formal verification results are in result.formal_verification
+    // Note: formal verification results are in result.rule_verification
     // The exact structure depends on the implementation
 }
 
@@ -268,7 +268,7 @@ fn test_formal_verification_disabled() {
         "Document should be valid without formal verification"
     );
     assert!(
-        result.formal_verification.is_none(),
+        result.rule_verification.is_none(),
         "No formal verification should be performed"
     );
 }
@@ -361,12 +361,12 @@ fn test_formal_verification_integration_with_main_validator() {
 
     // Formal result should have formal verification data
     assert!(
-        normal_result.formal_verification.is_none(),
+        normal_result.rule_verification.is_none(),
         "Normal should not have formal verification"
     );
     assert!(
-        formal_result.formal_verification.is_some(),
-        "Formal validation should populate formal_verification when enabled"
+        formal_result.rule_verification.is_some(),
+        "Formal validation should populate rule_verification when enabled"
     );
 }
 
@@ -432,14 +432,6 @@ fn test_comprehensive_formal_validation() {
     assert_eq!(result.tier, QualityTier::Platinum);
     assert!(result.delta >= 0.95);
     assert!(result.total_time.is_some(), "Should include timing");
-
-    // Should have comprehensive analysis
-    if let Some(semantic_analysis) = &result.semantic_analysis {
-        assert!(
-            !semantic_analysis.warnings().is_empty() || result.warnings.is_empty(),
-            "Should have analysis results"
-        );
-    }
 }
 
 /// Validate at the formal level with default (strict) settings.

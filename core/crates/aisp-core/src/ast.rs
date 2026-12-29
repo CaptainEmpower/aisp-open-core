@@ -150,7 +150,7 @@ pub enum TypeExpression {
     Basic(BasicType),
     /// Enumeration {A, B, C}
     Enumeration(Vec<String>),
-    /// Array type Type[n]
+    /// Array type `Type[n]`
     Array {
         element_type: Box<TypeExpression>,
         size: Option<usize>,

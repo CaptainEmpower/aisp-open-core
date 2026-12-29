@@ -1,12 +1,12 @@
 //! Reader for the full AISP 5.1 notation.
 //!
-//! The pest grammar in `robust_parser` models the part of AISP that can be
-//! analysed. This reader covers the rest of the specification
+//! `model` gives a structure to the part of AISP that has one reading. This
+//! reader covers the rest of the specification
 //! (`docs/user-guides/AI_GUIDE.md`: the Σ_512 glossary, `⟦Σ:Grammar⟧` and the
 //! notation used throughout) without giving it a meaning. It splits a document
 //! into blocks and statements and checks that each statement is well-formed:
 //! known symbols, balanced brackets, and operators standing between operands.
-//! So it separates notation the grammar does not model from text that is not
+//! So it separates notation that is not modelled from text that is not
 //! AISP, and locates the latter exactly.
 //!
 //! The specification applies functions by juxtaposition (`f x`, `cod f`) but does
@@ -51,6 +51,8 @@ pub(super) struct Block {
     pub span: Range<usize>,
     pub statements: Vec<Statement>,
     pub errors: Vec<NotationError>,
+    /// How many statements were left out for an error.
+    pub unread: usize,
 }
 
 /// What follows a document's header.
@@ -61,6 +63,8 @@ pub(super) struct Body {
     pub blocks: Vec<Block>,
     /// Errors outside blocks.
     pub errors: Vec<NotationError>,
+    /// How many statements outside blocks were left out.
+    pub unread: usize,
 }
 
 /// Read `source` from byte `start`, the end of the header.
@@ -77,13 +81,18 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
         } else {
             let at = token.span.start;
             let first = reader.next;
+            let closes_nothing = matches!(token.kind, Kind::Close(_));
             match reader.statement() {
                 Ok(statement) if body.blocks.is_empty() => body.preamble.push(statement),
-                Ok(_) => body.errors.push(NotationError {
-                    at,
-                    message: "text outside any block".to_string(),
-                }),
+                Ok(_) => {
+                    body.unread += 1;
+                    body.errors.push(NotationError {
+                        at,
+                        message: "text outside any block".to_string(),
+                    });
+                }
                 Err(e) => {
+                    body.unread += usize::from(!closes_nothing);
                     body.errors.push(e);
                     reader.skip_statement(first);
                     // A closing bracket that closes nothing
@@ -107,7 +116,7 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// Number or string.
     Literal,
     Name,
@@ -138,9 +147,9 @@ enum Kind {
 }
 
 #[derive(Debug, Clone)]
-struct Token {
-    kind: Kind,
-    span: Range<usize>,
+pub(super) struct Token {
+    pub kind: Kind,
+    pub span: Range<usize>,
     /// First token on its line.
     starts_line: bool,
     /// For a bracket, the index of the one it pairs with.
@@ -302,7 +311,7 @@ fn closing(open: char) -> char {
     }
 }
 
-fn tokenize(source: &str, start: usize) -> Vec<Token> {
+pub(super) fn tokenize(source: &str, start: usize) -> Vec<Token> {
     let mut tokens: Vec<Token> = Vec::new();
     let mut at = start;
     let mut starts_line = true;
@@ -326,6 +335,19 @@ fn tokenize(source: &str, start: usize) -> Vec<Token> {
     }
     match_brackets(source, &mut tokens);
     tokens
+}
+
+/// The alphabet 𝔄 of the specification (`⟦Ω:Foundation⟧`).
+const ALPHABET: &str = "⊤⊥∧∨¬→↔∀∃λΠΣ≜≡≢∈∉⊂⊃∪∩∘⊕⊖⊗⟨⟩⟦⟧⊢⊨↦⇒∎";
+
+/// The share of the tokens of `source` that are symbols of 𝔄, from 0 to 1.
+pub(crate) fn alphabet_share(source: &str) -> f64 {
+    let tokens = tokenize(source, 0);
+    let symbols = tokens
+        .iter()
+        .filter(|t| source[t.span.clone()].chars().all(|c| ALPHABET.contains(c)))
+        .count();
+    symbols as f64 / tokens.len().max(1) as f64
 }
 
 /// The end of the run of characters from `at` that satisfy `pred`.
@@ -762,6 +784,7 @@ impl<'a> Reader<'a> {
             span: start..start,
             statements: Vec::new(),
             errors: Vec::new(),
+            unread: 0,
         };
         if self.kind() != Some(Kind::Close('⟧')) {
             block.errors.push(self.expected("'⟧'"));
@@ -817,6 +840,7 @@ impl<'a> Reader<'a> {
                         Ok(statement) => block.statements.push(statement),
                         Err(e) => {
                             block.errors.push(e);
+                            block.unread += 1;
                             self.skip_statement(start);
                         }
                     }
