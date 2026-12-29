@@ -1,7 +1,5 @@
-AISP 5.1
-name: "verification_stress_test"
-date: "2026-01-26"
-meta: "Stress test to find limits of formal verification system"
+𝔸5.1.verification_stress_test@2026-01-26
+;; Stress test to find limits of formal verification system
 
 ⟦Ω:ExtremeCase_MathematicalLimits⟧{
   ;; Challenge: What happens at mathematical boundaries?
@@ -128,10 +126,10 @@ meta: "Stress test to find limits of formal verification system"
     case_1: {ψ_target: [A, B], ψ_have: [A, B], Expected_ψ_ghost: []},
     
     ;; What if have contains things not in target?
-    case_2: {ψ_target: [A], ψ_have: [A, B, C], Expected_ψ_ghost: ???},
+    case_2: {ψ_target: [A], ψ_have: [A, B, C], Expected_ψ_ghost: "unspecified"},
     
     ;; What if target is empty?
-    case_3: {ψ_target: [], ψ_have: [A, B], Expected_ψ_ghost: ???},
+    case_3: {ψ_target: [], ψ_have: [A, B], Expected_ψ_ghost: "unspecified"},
     
     ;; What if both are empty?
     case_4: {ψ_target: [], ψ_have: [], Expected_ψ_ghost: []},
@@ -199,7 +197,7 @@ meta: "Stress test to find limits of formal verification system"
   }
 }
 
-⟦Φ:ExtremeCase_LogicalParadoxes⟧{
+⟦Θ:ExtremeCase_LogicalParadoxes⟧{
   ;; Challenge: Can the system handle logical paradoxes?
   
   ;; Liar paradox
@@ -228,7 +226,7 @@ meta: "Stress test to find limits of formal verification system"
   }
 }
 
-⟦Ψ:ExtremeCase_RealWorldPathologies⟧{
+⟦Θ:ExtremeCase_RealWorldPathologies⟧{
   ;; Challenge: Real-world edge cases that could break the system
   
   ;; Unicode and encoding stress
@@ -242,7 +240,7 @@ meta: "Stress test to find limits of formal verification system"
   
   ;; Extremely long documents
   Document_Size_Stress ≜ {
-    tiny: "AISP 5.1\nname: \"x\"\ndate: \"2026-01-26\"",
+    tiny: "a header and nothing else",
     normal: "~1KB standard document",
     large: "~1MB document at AISP limit",
     huge: "~1GB document (should be rejected)",
@@ -255,7 +253,7 @@ meta: "Stress test to find limits of formal verification system"
     secret_dependent: "Time to verify should not reveal secrets",
     
     ;; Exponential blowup in verification complexity
-    exponential_formula: ∧_{i=1}^{100} (∨_{j=1}^{100} P_{i,j}),
+    exponential_formula: ⋀_{i=1}^{100}(⋁_{j=1}^{100}P_{i,j}),
     
     ;; Memory exhaustion
     memory_bomb: ∀x ∈ ℝ^{10^100}: verify_property(x)
@@ -272,7 +270,7 @@ meta: "Stress test to find limits of formal verification system"
     
     ;; Transcendental number approximations
     pi_challenge: π ≈ 355/113,  ;; How precise must π be?
-    e_challenge: e ≈ (1 + 1/n)^n for large n,
+    e_challenge: n≫1 ⇒ e ≈ (1 + 1/n)^n,
     
     ;; Non-computable numbers
     chaitin_omega: Ω,  ;; Halting probability (non-computable)
@@ -280,7 +278,7 @@ meta: "Stress test to find limits of formal verification system"
   }
 }
 
-⟦∎:UltimateStressTest⟧{
+⟦Θ:UltimateStressTest⟧{
   ;; The ultimate challenge: Can the system verify THIS document?
   
   Self_Verification_Challenge ≜ {

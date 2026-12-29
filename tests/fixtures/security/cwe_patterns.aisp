@@ -66,7 +66,7 @@
   # Safe Buffer Operations
   SafeCopy≜λ(dest:Buffer,src:Buffer,count:ℕ).
     count≤src.size ∧ count≤dest.capacity-dest.size →
-    {dest with size≔dest.size+count, data≔dest.data⊕src.data[0..count]}
+    dest{size≔dest.size+count, data≔dest.data⊕src.data[0..count]}
     
   # Safe SQL Query Construction  
   BuildQuery≜λ(template:String,params:Array⟨Parameter⟩).
@@ -85,8 +85,7 @@
   # Safe Memory Management
   SafeFree≜λ(ptr:Pointer).
     ptr.valid=True → 
-    {ptr.target with allocated≔False, deallocTime≔Some(Now())} ;
-    {ptr with valid≔False}
+    ⟨ptr.target{allocated≔False, deallocTime≔Some(Now())}, ptr{valid≔False}⟩
 }
 
 ⟦Π:Props⟧{

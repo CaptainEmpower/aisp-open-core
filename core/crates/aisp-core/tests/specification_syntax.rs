@@ -66,6 +66,15 @@ fn the_example_documents_are_valid() {
     }
 }
 
+/// These hide look-alike letters and zero-width characters, so they stay invalid.
+#[test]
+fn the_unicode_attacks_are_rejected() {
+    for name in ["attack", "deception"] {
+        let path = format!("tests/fixtures/adversarial/adversarial_unicode_{name}.aisp");
+        assert!(!AispValidator::new().validate(&repository_file(&path)).valid);
+    }
+}
+
 const VALID: &str = "𝔸5.1.t@2026-01-01\nγ≔t\n⟦Ω:Meta⟧{\n  a≜\"b\"\n}\n⟦Σ:Types⟧{\n  T≜ℕ\n}\n\
     ⟦Γ:Rules⟧{\n  ∀x∈T:x≥0\n}\n⟦Λ:Funcs⟧{\n  f≜λx.x\n}\n⟦Ε⟧⟨δ≜0.8;φ≜90;τ≜◊⁺⁺⟩\n";
 
