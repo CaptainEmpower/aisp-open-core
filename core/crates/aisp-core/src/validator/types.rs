@@ -49,6 +49,10 @@ pub struct ValidationConfig {
     /// With `enable_formal_verification`, a document is then valid only if it parsed completely
     /// and every `⟦Γ⟧` rule was proved. A refuted rule fails the document in either mode.
     pub strict_formal_verification: bool,
+    /// Accept a document even if the parser had to drop part of it; the result then
+    /// describes only what was read, and `parse_errors` lists the rest. Off by default.
+    /// Strict formal verification rejects such a document regardless.
+    pub allow_partial_parse: bool,
 }
 
 impl Default for ValidationConfig {
@@ -70,6 +74,7 @@ impl Default for ValidationConfig {
             enable_hebbian_learning: true,
             enable_anti_drift: true,
             strict_formal_verification: true, // Default to strict mode for sound verification
+            allow_partial_parse: false,
         }
     }
 }

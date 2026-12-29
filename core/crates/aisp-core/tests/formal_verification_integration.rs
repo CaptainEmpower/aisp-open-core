@@ -134,7 +134,12 @@ fn test_temporal_formal_verification() {
 
 ⟦Ε⟧⟨δ≜0.9;φ≜120;τ≜◊⁺⟩"#;
 
-    let result = test_formal_verification(document, true);
+    let mut config = ValidationConfig::default();
+    config.enable_formal_verification = true;
+    config.strict_formal_verification = false;
+    config.allow_partial_parse = true; // `State→State` is not supported yet, #14
+    config.include_timing = true;
+    let result = AispValidator::with_config(config).validate(document);
 
     assert!(
         result.valid,
@@ -488,4 +493,48 @@ fn dropped_content_is_reported_without_formal_verification() {
         .warnings
         .iter()
         .any(|w| w.to_string().contains("content was dropped")));
+}
+
+/// #41: content the parser drops must not leave a document valid, at any level.
+#[test]
+fn partly_parsed_documents_are_rejected_unless_allowed() {
+    let document = r#"𝔸5.1.partial@2026-01-01
+⟦Ω:Meta⟧{
+  domain≜"t"
+}
+⟦Σ:Types⟧{
+  T≜ℕ
+}
+⟦Γ:Rules⟧{
+  ∀x∈{}:x<x
+}
+⟦Λ:Funcs⟧{
+  f≜λx.x
+}
+⟦Ε⟧⟨δ≜0.8;φ≜100;τ≜◊⁺⁺⟩"#;
+    let validate = |formal, strict_formal, partial| {
+        let mut config = ValidationConfig::default();
+        config.enable_formal_verification = formal;
+        config.strict_formal_verification = strict_formal;
+        config.allow_partial_parse = partial;
+        AispValidator::with_config(config).validate(document)
+    };
+
+    let result = validate(false, true, false);
+    assert!(!result.valid);
+    assert_eq!(result.tier, QualityTier::Reject);
+    assert!(!result.parse_errors.is_empty());
+    let error = result.error.unwrap().to_string();
+    assert!(
+        error.contains("could not be parsed") && error.contains("line 9"),
+        "{error}"
+    );
+    assert!(!validate(true, false, false).valid);
+
+    // Opting in accepts it, but still reports what was dropped.
+    let partial = validate(false, true, true);
+    assert!(partial.valid, "{:?}", partial.error);
+    assert!(!partial.parse_errors.is_empty());
+    // It never counts as formally verified.
+    assert!(!validate(true, true, true).valid);
 }

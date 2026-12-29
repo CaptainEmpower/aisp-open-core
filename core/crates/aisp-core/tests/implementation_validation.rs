@@ -3,7 +3,16 @@
 //! This test suite verifies that our implementation changes actually work.
 
 use aisp_core::semantic::QualityTier;
-use aisp_core::validator::AispValidator;
+use aisp_core::validator::{AispValidator, ValidationConfig};
+
+/// A validator for documents that use AISP syntax the parser does not support yet
+/// (#14). What it drops is not checked, so these tests cover only the rest.
+fn partial_validator() -> AispValidator {
+    AispValidator::with_config(ValidationConfig {
+        allow_partial_parse: true,
+        ..ValidationConfig::default()
+    })
+}
 
 /// Test that our enumeration parser fix works
 #[test]
@@ -174,7 +183,7 @@ fn test_malformed_document_handling() {
 /// Test quality assessment improvements
 #[test]
 fn test_quality_assessment() {
-    let validator = AispValidator::new();
+    let validator = partial_validator();
 
     // Well-formed AISP document
     let well_formed = r#"

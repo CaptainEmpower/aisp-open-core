@@ -278,10 +278,12 @@ impl AispValidator {
             anti_drift_validation,
         );
 
-        if let Some(report) = &rule_verification {
-            if let Some(error) = self.formal_failure(report, &parse_errors) {
-                result.reject(error);
-            }
+        let failure = rule_verification
+            .as_ref()
+            .and_then(|report| self.formal_failure(report, &parse_errors))
+            .or_else(|| self.partial_parse_failure(&parse_errors));
+        if let Some(error) = failure {
+            result.reject(error);
         }
         result.rule_verification = rule_verification;
         result.parse_errors = parse_errors;
@@ -295,6 +297,20 @@ impl AispValidator {
         result.warnings = all_warnings;
 
         result
+    }
+
+    /// Why a document fails for having been read only in part, if it does.
+    fn partial_parse_failure(&self, parse_errors: &[String]) -> Option<AispError> {
+        let first = parse_errors.first()?;
+        if self.config.allow_partial_parse {
+            return None;
+        }
+        // The full message, which can span lines, is in the warnings.
+        let location = first.split(':').next().unwrap_or(first);
+        Some(AispError::validation_error(format!(
+            "Part of the document could not be parsed, so it was not checked. It may use \
+             syntax this parser does not support. First error at {location}"
+        )))
     }
 
     /// Why a document fails at the formal level, if it does.

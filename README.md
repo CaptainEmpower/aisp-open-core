@@ -47,6 +47,12 @@ The verifier runs on the parsed AST, at one of these levels:
 | **Relational**, **Temporal** | Currently the same as Semantic; the relational and temporal scores are heuristics |
 | **Formal** | Semantic, plus a Z3 verdict on every `⟦Γ⟧` rule |
 
+A document that cannot be parsed in full is invalid at every level, because the
+unread part was never checked. The parser does not support all of AISP 5.1 yet (for
+example `⊢…` declarations, `⊕`, `ℝ⁷⁶⁸`, and tuple or function types), so this also
+affects some valid documents. `--allow-partial` accepts such a document and lists what
+was dropped; the formal level rejects it regardless.
+
 #### The formal level
 
 Each rule is negated and given to Z3. `unsat` means **proved**, `sat` means

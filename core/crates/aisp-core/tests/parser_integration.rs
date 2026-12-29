@@ -7,8 +7,17 @@ use aisp_core::{
     ast::canonical::{CanonicalAispDocument as AispDocument, *},
     parser::robust_parser::AispParser,
     semantic::QualityTier,
-    validator::AispValidator,
+    validator::{AispValidator, ValidationConfig},
 };
+
+/// A validator for documents that use AISP syntax the parser does not support yet
+/// (#14). What it drops is not checked, so these tests cover only the rest.
+fn partial_validator() -> AispValidator {
+    AispValidator::with_config(ValidationConfig {
+        allow_partial_parse: true,
+        ..ValidationConfig::default()
+    })
+}
 
 /// Builder for creating parser test cases
 pub struct ParserTestBuilder {
@@ -313,7 +322,7 @@ fn test_validation_integration() {
 
 ⟦Ε⟧⟨δ≜0.75;φ≜95;τ≜◊⁺⟩"#;
 
-    let validator = AispValidator::new();
+    let validator = partial_validator();
     let result = validator.validate(input);
 
     // Just verify the validation runs without panic

@@ -98,3 +98,24 @@ fn minimal_output_file_lists_every_document() {
         .success();
     assert_eq!(std::fs::read_to_string(out).unwrap().lines().count(), 2);
 }
+
+#[test]
+fn a_partly_parsed_document_fails_unless_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("partial.aisp");
+    let source = std::fs::read_to_string(lemma("C2-tautology")).unwrap();
+    std::fs::write(&file, source.replace("∀x∈ℕ:", "∀x∈{}:")).unwrap();
+
+    cli()
+        .arg(&file)
+        .assert()
+        .failure()
+        .stdout(contains("could not be parsed"));
+    cli().arg("check").arg(&file).assert().failure();
+    cli().arg("--allow-partial").arg(&file).assert().success();
+    cli()
+        .args(["--allow-partial", "-l", "formal"])
+        .arg(&file)
+        .assert()
+        .failure();
+}

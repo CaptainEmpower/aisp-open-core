@@ -52,6 +52,11 @@ struct Cli {
     #[arg(short = 's', long = "strict")]
     strict: bool,
 
+    /// Accept documents that could only be parsed in part (dropped content is
+    /// still listed as warnings). The formal level rejects them regardless
+    #[arg(long = "allow-partial")]
+    allow_partial: bool,
+
     /// Include timing information
     #[arg(short = 't', long = "timing")]
     timing: bool,
@@ -389,6 +394,7 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
     // Create validation config
     let mut config = ValidationConfig::default();
     config.strict_mode = cli.strict;
+    config.allow_partial_parse = cli.allow_partial;
     config.include_timing = cli.timing;
     config.include_ast = cli.include_ast;
     config.include_symbol_stats = true;
@@ -780,6 +786,7 @@ impl Clone for Cli {
             output: self.output.clone(),
             level: self.level.clone(),
             strict: self.strict,
+            allow_partial: self.allow_partial,
             timing: self.timing,
             include_ast: self.include_ast,
             #[cfg(feature = "z3-verification")]
