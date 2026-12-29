@@ -81,6 +81,7 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
         } else {
             let at = token.span.start;
             let first = reader.next;
+            let closes_nothing = matches!(token.kind, Kind::Close(_));
             match reader.statement() {
                 Ok(statement) if body.blocks.is_empty() => body.preamble.push(statement),
                 Ok(_) => {
@@ -91,7 +92,7 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
                     });
                 }
                 Err(e) => {
-                    body.unread += 1;
+                    body.unread += usize::from(!closes_nothing);
                     body.errors.push(e);
                     reader.skip_statement(first);
                     // A closing bracket that closes nothing

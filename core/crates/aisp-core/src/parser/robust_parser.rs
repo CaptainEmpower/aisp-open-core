@@ -88,6 +88,8 @@ pub struct ParseResult {
     pub recovery_applied: bool,
     pub partial_success: bool,
     pub security_issues: Vec<SecurityIssue>,
+    /// How many statements were read, whether or not their meaning is analysed.
+    pub read_statements: usize,
     /// How many statements were left out for an error. A missing bracket is an
     /// error too, but leaves none out.
     pub unread_statements: usize,
@@ -109,6 +111,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
             unread_statements: 0,
         }
     }
@@ -122,6 +125,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
             unread_statements: 0,
         }
     }
@@ -135,6 +139,7 @@ impl ParseResult {
             recovery_applied: false,
             partial_success: false,
             security_issues: Vec::new(),
+            read_statements: 0,
             unread_statements: 0,
         }
     }
@@ -371,6 +376,7 @@ impl RobustAispParser {
                     recovery_applied: false,
                     partial_success: false,
                     security_issues: vec![security_issue],
+                    read_statements: 0,
                     unread_statements: 0,
                 };
             }
@@ -413,6 +419,7 @@ impl RobustAispParser {
 
         let mut found = body.errors;
         let mut unread = body.unread;
+        let mut read = 0;
         let mut claims = Vec::new();
         for statement in body.preamble {
             if statement.is_claim {
@@ -421,6 +428,8 @@ impl RobustAispParser {
             if let Err(e) = add_declaration(&mut document.metadata, &statement) {
                 found.push(e);
                 unread += 1;
+            } else {
+                read += 1;
             }
         }
         let mut evidence_seen = false;
@@ -444,6 +453,7 @@ impl RobustAispParser {
                 unread += block.statements.len();
                 continue;
             }
+            let statements = block.statements.len();
             match category {
                 "Ω" | "Σ" | "Γ" | "Λ" | "Ε" => {
                     let target = block_for(&mut document.blocks, category);
@@ -478,13 +488,15 @@ impl RobustAispParser {
                     not_checked.push((block.span.start, block.name))
                 }
                 _ => {
-                    unread += block.statements.len();
+                    unread += statements;
                     found.push(NotationError {
                         at: block.span.start,
                         message: format!("⟦{}⟧ is not an AISP block", block.name),
                     });
+                    continue;
                 }
             }
+            read += statements;
         }
         for (blocks, warning_type, status) in [
             (
@@ -594,6 +606,7 @@ impl RobustAispParser {
             recovery_applied: recovered,
             partial_success: recovered && has_content,
             security_issues: Vec::new(),
+            read_statements: read,
             unread_statements: unread,
         }
     }

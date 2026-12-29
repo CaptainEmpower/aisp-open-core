@@ -372,6 +372,10 @@ fn what_has_two_readings_or_an_inexact_one_is_left_out() {
         "9007199254740993", // 2⁵³+1, which `f64` rounds
         "∀p:ℋ.id(p)≡SHA256(𝒩(p))",
         "∀x:cfg.ready→safe",
+        "∀p:r[1].id(p)",
+        "∀p∈r.items.ok(p)",
+        "∀x∈S,y:r.id(y)",
+        "x⁹⁰⁰⁷¹⁹⁹²⁵⁴⁷⁴⁰⁹⁹³",
     ] {
         assert_eq!(expression(text), None, "{text}");
     }
@@ -383,9 +387,14 @@ fn what_has_two_readings_or_an_inexact_one_is_left_out() {
     );
     // Only one reading is a claim about the variable.
     reads("∀x:T.x≡x", "Universal(x:T,Equivalence(x,x))");
+    reads("∀x∈S.f(x)", "Universal(x:S,f[x])");
+    reads("∀x∈S.x.ok", "Universal(x:S,x.ok)");
     reads("∀x:ℕ.f(x)", "Universal(x:ℕ,f[x])");
     reads("∀x:T. f(x)", "Universal(x:T,f[x])");
 
+    for text in ["{ℝ⁺}", "{𝔹⁸}", "{x⁻¹}"] {
+        assert_eq!(type_definition(&format!("X≜{text}")), None, "{text}");
+    }
     reads_type("{admin}", T::Enumeration(vec!["admin".into()]));
     reads_type("{ℕ}", T::Set(Box::new(T::Basic(BasicType::Natural))));
 }
@@ -436,6 +445,23 @@ fn the_depth_of_a_model_is_bounded_as_a_whole() {
         })
     };
     let run = move || {
+        // In an argument, with two nodes per postfix, and with many binders each.
+        let binders: Vec<_> = (0..40).map(|i| format!("a{i}")).collect();
+        for (open, close) in [
+            ("f(".to_string(), ")".to_string() + &".a²".repeat(46)),
+            ("f(".to_string(), ")".to_string() + &"(x)".repeat(46)),
+            ("a[".to_string(), "]".to_string() + &"[x]".repeat(46)),
+            (format!("(∀{}:", binders.join(",")), ")".to_string()),
+        ] {
+            let text = open.repeat(60) + "x" + &close.repeat(60);
+            let mut model = Model {
+                text: &text,
+                tokens: tokenize(&text, 0),
+                next: 0,
+                depth: 0,
+            };
+            assert!(model.expression().is_none(), "{open}");
+        }
         let mut accepted = 0;
         for (levels, chain) in (1..=98).flat_map(|n| [(n, 1), (1, n), (n, 5), (n, 90)]) {
             let text = nest(levels, chain);
@@ -467,7 +493,7 @@ fn the_depth_of_a_model_is_bounded_as_a_whole() {
     ] {
         assert_eq!(type_definition(&format!("T≜{text}")), None);
     }
-    let deep = format!("T≜{}ℕ{}", "⟨a:".repeat(32), "⟩".repeat(32));
+    let deep = format!("T≜{}ℕ{}", "⟨a:".repeat(30), "⟩".repeat(30));
     let (_, model) = type_definition(&deep).unwrap();
     let json = serde_json::to_string(&model).unwrap();
     assert_eq!(serde_json::from_str::<T>(&json).unwrap(), model);
@@ -477,6 +503,9 @@ fn the_depth_of_a_model_is_bounded_as_a_whole() {
 fn long_lists_are_read_quickly() {
     let names: Vec<_> = (0..60_000).map(|i| format!("a{i}")).collect();
     let start = std::time::Instant::now();
+    // Each name would hold a copy of the domain: 20 GB in all.
+    let list = names.join(",");
+    assert!(expression(&format!("∀{list}∈{{{list}}}:x")).is_none());
     assert!(function_definition(&format!("f≜λ({}).a0", names.join(","))).is_some());
     assert!(type_definition(&format!("R≜⟨{}:ℕ⟩", names.join(":ℕ,"))).is_some());
     assert!(type_definition(&format!("R≜⟨{0}:ℕ,a0:ℕ⟩", names.join(":ℕ,"))).is_none());

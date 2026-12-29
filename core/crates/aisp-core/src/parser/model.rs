@@ -18,13 +18,17 @@ use std::collections::HashSet;
 
 mod levels;
 
-/// Bound on nesting, each level of which is some stack frames here.
-const MAX_DEPTH: usize = 100;
+/// Bound on nesting, each level of which is some stack frames here. They must fit
+/// the 2 MiB of a spawned thread in an unoptimized build too.
+const MAX_DEPTH: usize = 64;
 
 /// Bound on the depth of a model, which grows with both nesting and the length of
 /// operator chains. `serde_json` reads 128 levels, some of which are the document's
 /// and some may be those of a value that holds it.
 const MAX_LEVELS: usize = 100;
+
+/// From 2⁵³ on, `f64` cannot tell every integer from its neighbours.
+const NUMBER_LIMIT: f64 = 9_007_199_254_740_992.0;
 
 /// Model `Name≜type`.
 pub(super) fn type_definition(statement: &str) -> Option<(String, TypeExpression)> {
@@ -107,7 +111,10 @@ fn whole<T: Levels>(text: &str, read: impl FnOnce(&mut Model) -> Option<T>) -> O
     while model.kind() == Some(Kind::Semicolon) {
         model.next += 1;
     }
-    (model.kind().is_none() && value.levels() <= MAX_LEVELS).then_some(value)
+    if model.kind().is_some() {
+        return None;
+    }
+    not_too_deep(value)
 }
 
 fn binary(op: BinaryOperator, l: LogicalExpression, r: LogicalExpression) -> LogicalExpression {
@@ -146,8 +153,15 @@ fn split_exponent(name: &str) -> Option<(&str, Option<LogicalExpression>)> {
         .chars()
         .filter_map(digit)
         .fold(0.0, |n, d| n * 10.0 + d as f64);
+    if value >= NUMBER_LIMIT {
+        return None;
+    }
     let exponent = LogicalExpression::Constant(ConstantValue::Number(value));
     Some((base, Some(exponent)))
+}
+
+fn not_too_deep<T: Levels>(value: T) -> Option<T> {
+    (value.levels() <= MAX_LEVELS).then_some(value)
 }
 
 fn to_power(base: LogicalExpression, exponent: Option<LogicalExpression>) -> LogicalExpression {
@@ -157,10 +171,8 @@ fn to_power(base: LogicalExpression, exponent: Option<LogicalExpression>) -> Log
     }
 }
 
-/// From 2⁵³ on, `f64` cannot tell every integer from its neighbours.
 fn parse_number(text: &str) -> Option<f64> {
-    const LIMIT: f64 = 9_007_199_254_740_992.0;
-    text.parse().ok().filter(|n: &f64| n.abs() < LIMIT)
+    text.parse().ok().filter(|n: &f64| n.abs() < NUMBER_LIMIT)
 }
 
 struct Model<'a> {
@@ -266,6 +278,8 @@ impl<'a> Model<'a> {
             }
             m.implication(left)
         })
+        // Here too, so that nothing much deeper is ever built.
+        .and_then(not_too_deep)
     }
 
     /// `left`, and the rest of `left⇒…` if there is one.
@@ -419,7 +433,7 @@ impl<'a> Model<'a> {
         let mut value = self.primary()?;
         let mut depth = 0;
         while self.touches() {
-            // Each adds two levels to what it applies to.
+            // Each adds at least two levels to what it applies to.
             depth = 2 + if depth == 0 { value.levels() } else { depth };
             if depth > MAX_LEVELS {
                 return None;
@@ -626,31 +640,38 @@ impl<'a> Model<'a> {
         };
         self.next += 1;
         let mut bound: Vec<(String, Option<String>)> = Vec::new();
+        let mut has_type = false;
         loop {
             let first = bound.len();
             bound.push((self.name()?, None));
             while self.eat(&[","]) {
                 bound.push((self.name()?, None));
+                // Each is a level of the tree, and will hold a copy of the domain.
+                if self.depth + bound.len() > MAX_DEPTH {
+                    return None;
+                }
             }
             let start = self.next + 1;
             let is_member = self.text_at(self.next) == "∈";
             if is_member {
                 self.next += 1;
-                self.domain()?;
+                let may_be_record = self.domain()?;
+                // `∀p∈r.items.ok(p)`: is the domain `r` or `r.items`?
+                let has_two = self.text_at(self.next + 2) == ".";
+                if may_be_record && has_two && self.is_field_not_of(&bound) {
+                    return None;
+                }
             } else if self.eat(&[":"]) {
                 let domain = self.type_atom();
                 let is_type =
                     domain.is_some() && ["→", ".", ","].contains(&self.text_at(self.next));
-                let is_name = matches!(domain, Some(TypeExpression::Basic(BasicType::Custom(_))));
-                if is_type && is_name && first == 0 && self.is_field() {
-                    // `∀p:r.id(p)`: `id` of the record `r`, or a claim for each `p` in
-                    // `r`? In `∀x:T.x≡x`, what follows the dot can only be the variable,
-                    // and in `∀u:U,r:R.p`, the type of `u` shows that `R` is one.
-                    let after = self.text_at(self.next + 1);
-                    if !bound.iter().any(|b| b.0 == after) {
-                        return None;
-                    }
+                // `∀p:r.id(p)`: `id` of the record `r`, or a claim for each `p` in `r`?
+                // In `∀u:U,r:R.p`, the type of `u` shows that `R` is one.
+                let may_be_record = domain.as_ref().is_some_and(may_be_record);
+                if is_type && may_be_record && !has_type && self.is_field_not_of(&bound) {
+                    return None;
                 }
+                has_type |= is_type;
                 if !is_type {
                     self.next = start;
                     break;
@@ -676,7 +697,6 @@ impl<'a> Model<'a> {
             break;
         }
         let repeats = |i: usize| bound[..i].iter().any(|b| b.0 == bound[i].0);
-        // Each binder is a level of the tree.
         if self.depth + bound.len() > MAX_DEPTH || (1..bound.len()).any(repeats) {
             return None;
         }
@@ -695,8 +715,9 @@ impl<'a> Model<'a> {
         Some(body)
     }
 
-    /// Whether `.name` comes next, touching what it follows.
-    fn is_field(&self) -> bool {
+    /// Whether `.name` comes next, touching what it follows, and may be a field: in
+    /// `∀x:T.x≡x` it can only be the variable.
+    fn is_field_not_of(&self, bound: &[(String, Option<String>)]) -> bool {
         let is_joined = |i: usize| {
             self.tokens
                 .get(i)
@@ -706,16 +727,20 @@ impl<'a> Model<'a> {
             && self.kind_at(self.next + 1) == Some(Kind::Name)
             && is_joined(self.next)
             && is_joined(self.next + 1)
+            && !bound.iter().any(|b| b.0 == self.text_at(self.next + 1))
     }
 
-    /// What follows `∈` in a binder: a type or a set.
-    fn domain(&mut self) -> Option<()> {
+    /// What follows `∈` in a binder: a type or a set. Returns whether it is written
+    /// as a record may be.
+    fn domain(&mut self) -> Option<bool> {
         let start = self.next;
-        if self.type_atom().is_some() && [":", ".", ","].contains(&self.text_at(self.next)) {
-            return Some(());
+        if let Some(domain) = self.type_atom() {
+            if [":", ".", ","].contains(&self.text_at(self.next)) {
+                return Some(may_be_record(&domain));
+            }
         }
         self.next = start;
-        self.additive().map(|_| ())
+        self.additive().map(|_| false)
     }
 
     // Types, from the loosest level
@@ -747,6 +772,7 @@ impl<'a> Model<'a> {
                 return_type: Box::new(m.type_expression()?),
             })
         })
+        .and_then(not_too_deep)
     }
 
     fn type_chain(
@@ -804,7 +830,8 @@ impl<'a> Model<'a> {
                     let start = m.next;
                     let element = m.named_type();
                     m.next = start;
-                    if let Some(TypeExpression::Basic(basic)) = element {
+                    // `{ℝ⁺}` is neither.
+                    if let TypeExpression::Basic(basic) = element? {
                         if !matches!(basic, BasicType::Custom(_)) {
                             m.next += 2;
                             let element = Box::new(TypeExpression::Basic(basic));
@@ -940,6 +967,15 @@ impl<'a> Model<'a> {
             (Some(Kind::Open(_) | Kind::Postfix), _) => None,
             (_, named) => Some(named),
         }
+    }
+}
+
+/// `r` or `r[1]`, which name a type or a value.
+fn may_be_record(domain: &TypeExpression) -> bool {
+    match domain {
+        TypeExpression::Basic(BasicType::Custom(_)) => true,
+        TypeExpression::Array { element, .. } => may_be_record(element),
+        _ => false,
     }
 }
 

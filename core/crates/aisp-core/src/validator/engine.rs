@@ -23,8 +23,8 @@ struct ParsedDocument {
     errors: Vec<String>,
     /// Why nothing is known about a block whose claims are not checked
     unchecked_block: Option<String>,
-    /// Statements the parser left out
-    unread_statements: usize,
+    /// The share of statements that could not be read, `Ambig` in the specification
+    ambiguity: f64,
 }
 
 /// Main AISP validator engine
@@ -98,7 +98,7 @@ impl AispValidator {
             warnings: mut all_warnings,
             errors: parse_errors,
             unchecked_block,
-            unread_statements,
+            ambiguity,
         } = match self.parse_document(source, document_size) {
             Ok(result) => result,
             Err(validation_result) => return validation_result,
@@ -153,7 +153,6 @@ impl AispValidator {
             )
         });
 
-        let ambiguity = ambiguity(&document, unread_statements);
         let mut result = ValidationResult::read(
             Density::of(source),
             self.config.require_density,
@@ -272,7 +271,9 @@ impl AispValidator {
             }
         };
         let parse_time = parse_start.elapsed();
-        let unread_statements = parse_result.unread_statements;
+        let unread = parse_result.unread_statements;
+        let statements = parse_result.read_statements + unread;
+        let ambiguity = unread as f64 / statements.max(1) as f64;
 
         let unchecked_block = parse_result
             .warnings
@@ -313,15 +314,9 @@ impl AispValidator {
             warnings: all_warnings,
             errors: parse_errors,
             unchecked_block,
-            unread_statements,
+            ambiguity,
         })
     }
-}
-
-/// The share of statements that could not be read, `Ambig` in the specification.
-fn ambiguity(document: &AispDocument, unread: usize) -> f64 {
-    let read: usize = document.blocks.iter().map(|b| b.statement_count()).sum();
-    unread as f64 / (read + unread).max(1) as f64
 }
 
 impl Default for AispValidator {
@@ -431,5 +426,8 @@ test_function ≜ λx.x + 1
         assert_eq!(ambiguity("a≡a\nb≡b\nc≡c\n}"), 0.0);
         assert_eq!(ambiguity("a≡a\nb≡b\nc≡c\n"), 0.0);
         assert_eq!(ambiguity("a≡a\nb≡≡b\nc≡c\nd≡d\n}"), 0.25);
+        // A stray bracket is no statement, and those of every block count.
+        assert_eq!(ambiguity("a≡a\n}\n}"), 0.0);
+        assert_eq!(ambiguity("a≡a\n}\n⟦Χ⟧{\nb≜b\nc≜≜c\nd≜d\n}"), 0.25);
     }
 }
