@@ -1,5 +1,10 @@
 # AISP Z3 Integration Success Report
 
+> **Retracted (2026-12).** This was written while the verifier reported every rule as proved, false ones included (#33, #34). Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 ## 🎉 MAJOR BREAKTHROUGH: Z3 Integration is Working!
 
 After comprehensive analysis and configuration, **Z3 SMT solver integration is now functional** on macOS with Homebrew. This resolves the critical issue that was preventing formal verification.

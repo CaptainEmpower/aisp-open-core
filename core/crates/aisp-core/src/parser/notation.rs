@@ -29,6 +29,19 @@ pub(super) struct NotationError {
     pub message: String,
 }
 
+/// A well-formed statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Statement {
+    /// Byte offset of its first token.
+    pub at: usize,
+    /// Its text without comments, so that later passes need no rule of their own
+    /// for what a comment is.
+    pub text: String,
+    /// It states something, instead of defining a name or naming a logic. So does
+    /// one that quotes a block with its content, as `⟦Σ:Template⟧` does.
+    pub is_claim: bool,
+}
+
 /// A `⟦name⟧{…}` or `⟦name⟧⟨…⟩` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Block {
@@ -36,8 +49,7 @@ pub(super) struct Block {
     pub name: String,
     /// The whole block, from `⟦`.
     pub span: Range<usize>,
-    /// Well-formed statements.
-    pub statements: Vec<Range<usize>>,
+    pub statements: Vec<Statement>,
     pub errors: Vec<NotationError>,
 }
 
@@ -45,7 +57,7 @@ pub(super) struct Block {
 #[derive(Debug, Default)]
 pub(super) struct Body {
     /// Statements before the first block, such as `γ≔…` and `⊢ND∧CAT`.
-    pub preamble: Vec<Range<usize>>,
+    pub preamble: Vec<Statement>,
     pub blocks: Vec<Block>,
     /// Errors outside blocks.
     pub errors: Vec<NotationError>,
@@ -55,8 +67,10 @@ pub(super) struct Body {
 pub(super) fn read_body(source: &str, start: usize) -> Body {
     let mut reader = Reader::new(source, start);
     let mut body = Body::default();
+    let mut block_starts = Vec::new();
     while let Some(token) = reader.peek() {
         if token.kind == Kind::Open('⟦') {
+            block_starts.push(reader.next);
             body.blocks.push(reader.block());
         } else if token.kind == Kind::Semicolon {
             reader.next += 1;
@@ -64,7 +78,7 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
             let at = token.span.start;
             let first = reader.next;
             match reader.statement() {
-                Ok(span) if body.blocks.is_empty() => body.preamble.push(span),
+                Ok(statement) if body.blocks.is_empty() => body.preamble.push(statement),
                 Ok(_) => body.errors.push(NotationError {
                     at,
                     message: "text outside any block".to_string(),
@@ -78,6 +92,15 @@ pub(super) fn read_body(source: &str, start: usize) -> Body {
                     }
                 }
             }
+        }
+    }
+    // An unfinished statement must not take in the block after it.
+    for (i, token) in reader.tokens.iter().enumerate() {
+        if is_block_start(&reader.tokens, i) && block_starts.binary_search(&i).is_err() {
+            body.errors.push(NotationError {
+                at: token.span.start,
+                message: "a block cannot stand inside a statement".to_string(),
+            });
         }
     }
     body
@@ -312,16 +335,17 @@ fn lex(source: &str, at: usize, previous: Option<&Token>) -> (Kind, usize) {
     if let Some((text, kind)) = OPERATORS.iter().find(|(o, _)| rest.starts_with(o)) {
         return (*kind, at + text.len());
     }
-    let marked = end_of(source, after, is_mark);
+    // Only where they are used: a long run of them must not be scanned from each.
+    let marked = || end_of(source, after, is_mark);
     match symbol(c) {
         // `◊⁺⁺` is a tier and `↓₁` a projection, not operators.
-        Kind::Prefix if matches!(c, '◊' | '↓' | '↑') && marked > after => {
-            (Kind::Name, marked)
+        Kind::Prefix if matches!(c, '◊' | '↓' | '↑') && marked() > after => {
+            (Kind::Name, marked())
         }
         kind @ (Kind::Prefix | Kind::Infix | Kind::Either)
             if !source[after..].starts_with('\'') =>
         {
-            (kind, marked)
+            (kind, marked())
         }
         kind => (kind, after),
     }
@@ -414,6 +438,8 @@ struct Reader<'a> {
     source: &'a str,
     tokens: Vec<Token>,
     next: usize,
+    /// No `∎` stands on the current line before this token.
+    no_proof_end_before: usize,
 }
 
 /// Where an expression appears, which decides what may end it.
@@ -435,6 +461,7 @@ impl<'a> Reader<'a> {
             source,
             tokens: tokenize(source, start),
             next: 0,
+            no_proof_end_before: 0,
         }
     }
 
@@ -471,7 +498,7 @@ impl<'a> Reader<'a> {
         NotationError { at, message }
     }
 
-    fn statement(&mut self) -> Result<Range<usize>, NotationError> {
+    fn statement(&mut self) -> Result<Statement, NotationError> {
         let first = self.next;
         if self.kind() == Some(Kind::RuleLine) {
             self.next += 1;
@@ -498,7 +525,85 @@ impl<'a> Reader<'a> {
         if !ended {
             return Err(self.expected("an operator or a new line"));
         }
-        Ok(self.tokens[first].span.start..self.tokens[self.next - 1].span.end)
+        Ok(self.read_since(first))
+    }
+
+    /// The statement made of the tokens from `first` to the next one.
+    fn read_since(&self, first: usize) -> Statement {
+        let tokens = &self.tokens[first..self.next];
+        let at = tokens[0].span.start;
+        let mut text = String::new();
+        let mut end = at;
+        for token in tokens {
+            let gap = &self.source[end..token.span.start];
+            if gap.trim().is_empty() {
+                text.push_str(gap);
+            } else {
+                text.push('\n'); // which ended the comment
+            }
+            text.push_str(self.text(token));
+            end = token.span.end;
+        }
+        Statement {
+            at,
+            text,
+            is_claim: self.quotes_block(first)
+                || !self.is_definition(first) && !self.names_logic(first),
+        }
+    }
+
+    /// `…⟦Γ⟧{…}…`
+    fn quotes_block(&self, first: usize) -> bool {
+        self.tokens[first..self.next].iter().any(|t| {
+            let after = t.partner.and_then(|end| self.tokens.get(end + 1));
+            t.kind == Kind::Open('⟦')
+                && after.is_some_and(|t| matches!(t.kind, Kind::Open('{' | '⟨')))
+        })
+    }
+
+    /// `name≜…`, `f(x)≔…`, `|𝔅|≜…` or `⊕≜…`
+    fn is_definition(&self, first: usize) -> bool {
+        let mut i = first;
+        while i < self.next {
+            let token = &self.tokens[i];
+            if matches!(self.text(token), "≜" | "≔") {
+                return i > first;
+            }
+            let part_of_name = i == first && token.kind != Kind::Literal
+                || matches!(
+                    token.kind,
+                    Kind::Name | Kind::Bar(_) | Kind::Open(_) | Kind::Postfix
+                )
+                || matches!(self.text(token), ":" | "." | ",");
+            // Only a symbol that is itself defined may be an operator.
+            let alone = is_operator(Some(token.kind)) && i == first;
+            if !part_of_name
+                || alone
+                    && !self
+                        .tokens
+                        .get(i + 1)
+                        .is_some_and(|t| matches!(self.text(t), "≜" | "≔"))
+            {
+                return false;
+            }
+            i = token.partner.map_or(i, |end| end.max(i)) + 1;
+        }
+        false
+    }
+
+    /// `⊢ND∧CAT∧ΠΣ`: the logics a document assumes, not a claim.
+    fn names_logic(&self, first: usize) -> bool {
+        let tokens = &self.tokens[first..self.next];
+        let is_logic = |name: &str| name.chars().all(|c| c.is_alphabetic() && !c.is_lowercase());
+        self.text(&tokens[0]) == "⊢"
+            && tokens.len().is_multiple_of(2)
+            && tokens[1..].iter().enumerate().all(|(i, t)| {
+                if i % 2 == 0 {
+                    is_logic(self.text(t))
+                } else {
+                    self.text(t) == "∧"
+                }
+            })
     }
 
     /// After an error in the statement that starts at token `start`: move to
@@ -583,13 +688,13 @@ impl<'a> Reader<'a> {
                 Some(_) => {
                     let start = self.next;
                     if block.name.starts_with('Θ') {
-                        if let Some(span) = self.justification() {
-                            block.statements.push(span);
+                        if let Some(statement) = self.justification() {
+                            block.statements.push(statement);
                             continue;
                         }
                     }
                     match self.statement() {
-                        Ok(span) => block.statements.push(span),
+                        Ok(statement) => block.statements.push(statement),
                         Err(e) => {
                             block.errors.push(e);
                             self.skip_statement(start);
@@ -601,18 +706,27 @@ impl<'a> Reader<'a> {
     }
 
     /// `π:…∎` on one line: the reason a theorem holds, written for people.
-    fn justification(&mut self) -> Option<Range<usize>> {
+    fn justification(&mut self) -> Option<Statement> {
         let first = self.peek()?;
+        // Scanning a long line again for each statement on it would be quadratic.
+        if self.next < self.no_proof_end_before {
+            return None;
+        }
         let colon = self.tokens.get(self.next + 1)?;
         if self.text(first) != "π" || self.text(colon) != ":" {
             return None;
         }
-        let end = (self.next + 1..self.tokens.len())
-            .take_while(|i| !self.tokens[*i].starts_line)
-            .find(|i| self.text(&self.tokens[*i]).ends_with('∎'))?;
-        let span = first.span.start..self.tokens[end].span.end;
+        let start = self.next;
+        let mut end = start + 1;
+        while !self.text(&self.tokens[end]).ends_with('∎') {
+            end += 1;
+            if self.tokens.get(end).is_none_or(|t| t.starts_line) {
+                self.no_proof_end_before = end;
+                return None;
+            }
+        }
         self.next = end + 1;
-        Some(span)
+        Some(self.read_since(start))
     }
 
     /// `operand (infix operand)*`, ending before whatever cannot continue it.
@@ -1057,13 +1171,68 @@ mod tests {
     fn statements_end_at_line_breaks_unless_an_operator_is_pending() {
         let source = "{x≡y\n⊕(A,B)⇒z\na→\nb\nc\n∧d; e}";
         let body = read_body(&format!("⟦Γ:Rules⟧{source}"), 0);
-        let source = format!("⟦Γ:Rules⟧{source}");
         let texts: Vec<_> = body.blocks[0]
             .statements
             .iter()
-            .map(|s| &source[s.clone()])
+            .map(|s| s.text.as_str())
             .collect();
         assert_eq!(texts, ["x≡y", "⊕(A,B)⇒z", "a→\nb", "c\n∧d", "e"]);
+    }
+
+    #[test]
+    fn comments_are_removed_but_their_signs_as_symbols_are_kept() {
+        let source = "⟦Γ⟧{a ;; ≜ b\n≜ c // d\n{#,//}≡e}";
+        let body = read_body(source, 0);
+        let texts: Vec<_> = body.blocks[0]
+            .statements
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(texts, ["a\n≜ c", "{#,//}≡e"]);
+    }
+
+    #[test]
+    fn claims_are_told_from_definitions() {
+        for (text, is_claim) in [
+            ("a≜b", false),
+            ("f(x,y)≔z", false),
+            ("|𝔅|≜1", false),
+            ("⊕≜+1", false),
+            ("◊⁺⁺≜1", false),
+            ("⊢ND∧CAT∧ΠΣ", false),
+            ("0≡1", true),
+            ("a≜b∘⟦Γ⟧{c}", true),
+            ("a≜⟦Γ⟧≫⟦Λ⟧", false),
+            ("0≜1", true),
+            ("⊥", true),
+            ("a≡b≜c", true),
+            ("∀x∈ℕ:x≜1", true),
+            ("⊢⊥", true),
+            ("⊢false", true),
+            ("⊢ND∧0≡1", true),
+        ] {
+            let body = read_body(&format!("⟦Ω⟧{{{text}}}"), 0);
+            assert_eq!(body.blocks[0].errors, [], "{text}");
+            assert_eq!(body.blocks[0].statements[0].is_claim, is_claim, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_block_inside_a_statement_is_an_error() {
+        for source in [
+            "⟦Ω⟧{a≜(1+\n⟦Γ:B⟧{c})}",
+            "⟦Ω⟧{a≜b∧\n⟦Γ:B⟧{c}}",
+            "⟦Ε⟧ δ≜x∧\n⟦Γ:B⟧{c}",
+        ] {
+            let errors = read_body(source, 0).errors;
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("inside a statement")),
+                "{source}"
+            );
+        }
+        assert_eq!(read_body("⟦Ω⟧{Doc≜⟦Ω⟧≫⟦Γ⟧}", 0).errors, []);
     }
 
     #[test]
@@ -1073,11 +1242,7 @@ mod tests {
         assert_eq!(body.blocks.len(), 2);
         let rules = &body.blocks[0];
         assert_eq!(rules.errors.len(), 2, "{:?}", rules.errors);
-        let texts: Vec<_> = rules
-            .statements
-            .iter()
-            .map(|s| &source[s.clone()])
-            .collect();
+        let texts: Vec<_> = rules.statements.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, ["a≡b", "f(x,\n  c≡d)", "e≡f"]);
         assert!(body.blocks[1].errors.is_empty());
     }
@@ -1091,6 +1256,8 @@ mod tests {
             "if ".repeat(50_000),
             "⟦".repeat(50_000),
             ")\n".repeat(50_000),
+            format!("⟦Θ⟧{{{}}}", "π:a;".repeat(50_000)),
+            "²".repeat(50_000),
             "f(\n".repeat(20_000),
         ] {
             let start = std::time::Instant::now();

@@ -8,6 +8,9 @@
 const MAX_TOKENS: usize = 2_000;
 /// Upper bound on expression nesting (also bounds recursion in later passes).
 const MAX_DEPTH: usize = 128;
+/// Upper bound on the length of a number. Z3's time limit does not cover the
+/// arithmetic on one, which takes many times the limit for 100,000 digits.
+const MAX_DIGITS: usize = 1_000;
 
 /// Binary operators of the fragment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,8 @@ enum Tok {
     Call,
 }
 
+/// Comments must be gone already: here their signs are unsupported symbols, so a
+/// disagreement on what is a comment cannot shorten a formula.
 fn lex(src: &str) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = src.chars().collect();
     let mut toks = Vec::new();
@@ -83,15 +88,6 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
     let mut after_ident = false;
     while i < chars.len() {
         let c = chars[i];
-        let next = chars.get(i + 1).copied();
-        // Same comment forms as the document grammar.
-        if c == '#' || (c == '/' && next == Some('/')) || (c == ';' && next == Some(';')) {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-            after_ident = false;
-            continue;
-        }
         if c.is_whitespace() {
             i += 1;
             after_ident = false;
@@ -122,6 +118,9 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
             {
                 return Err("identifier starting with a digit".to_string());
             }
+            if i - start > MAX_DIGITS {
+                return Err(format!("number longer than {MAX_DIGITS} digits"));
+            }
             toks.push(Tok::Num(chars[start..i].iter().collect()));
         } else {
             toks.push(if c == '(' && was_ident {
@@ -146,31 +145,57 @@ pub(super) fn parse_rule(src: &str) -> Result<Expr, String> {
     Ok(e)
 }
 
-/// Parse `Name≜Type`. Returns the name even when the type is unsupported.
-pub(super) fn parse_type_definition(src: &str) -> Option<(String, Result<TypeRef, String>)> {
-    let (name, rest) = split_definition(src)?;
-    let parsed = Parser::new(rest).and_then(|mut p| {
-        let t = p.type_ref()?;
-        p.finish()?;
-        Ok(t)
-    });
-    Some((name, parsed))
+/// The names a statement defines, each with what it means or why that is not
+/// known. A name is returned whatever its definition looks like, because a
+/// definition that is ignored leaves another, or a built-in meaning, standing.
+type Defined<T> = Vec<(String, Result<T, String>)>;
+
+/// Parse `Name≜Type`.
+pub(super) fn parse_type_definition(src: &str) -> Defined<TypeRef> {
+    parse_definition(src, Parser::type_ref)
 }
 
-/// Parse `name≜λ(params).body`. Returns the name even when the body is unsupported.
-pub(super) fn parse_function_definition(src: &str) -> Option<(String, Result<Lambda, String>)> {
-    let (name, rest) = split_definition(src)?;
-    let parsed = Parser::new(rest).and_then(|mut p| {
-        let l = p.lambda()?;
-        p.finish()?;
-        Ok(l)
-    });
-    Some((name, parsed))
+/// Parse `name≜λ(params).body`.
+pub(super) fn parse_function_definition(src: &str) -> Defined<Lambda> {
+    parse_definition(src, Parser::lambda)
 }
 
-fn split_definition(src: &str) -> Option<(String, &str)> {
-    let (name, rest) = src.split_once('≜')?;
-    Some((name.trim().to_string(), rest))
+fn parse_definition<T>(src: &str, value: fn(&mut Parser) -> Result<T, String>) -> Defined<T> {
+    let names = defined_names(src);
+    let Some((head, rest)) = src.split_once(['≜', '≔']) else {
+        return Vec::new();
+    };
+    if names.len() == 1 && names[0] == head.trim() {
+        let parsed = Parser::new(rest).and_then(|mut p| {
+            let v = value(&mut p)?;
+            p.finish()?;
+            Ok(v)
+        });
+        return names.into_iter().zip([parsed]).collect();
+    }
+    let reason = || "not defined as 'name≜…'".to_string();
+    names.into_iter().map(|n| (n, Err(reason()))).collect()
+}
+
+/// Every name to the left of `≜` or `≔`, up to a `:`. For `f(x)≜…` that includes
+/// `x`, which is no loss: such a definition is outside the fragment.
+pub(super) fn defined_names(src: &str) -> Vec<String> {
+    let Some((head, _)) = src.split_once(['≜', '≔']) else {
+        return Vec::new();
+    };
+    let head = head.split(':').next().unwrap_or_default();
+    head.split(|c: char| c.is_whitespace() || "()[]{}⟨⟩,|".contains(c))
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// `true` and `false` are constants wherever they are read, so nothing may bind them.
+fn check_bindable(name: &str) -> Result<(), String> {
+    if matches!(name, "true" | "false") {
+        return Err(format!("cannot bind '{name}' here"));
+    }
+    Ok(())
 }
 
 struct Parser {
@@ -250,30 +275,36 @@ impl Parser {
         r
     }
 
-    /// Loosest level: `⇔`. Chains are rejected as ambiguous.
+    /// Loosest level: `⇒`, right-associative, and `⇔`. The specification gives
+    /// them one precedence, unlike common practice, so mixtures are rejected.
     fn expr(&mut self) -> Result<Expr, String> {
         self.nested(|p| {
-            let left = p.implication()?;
+            let left = p.disjunction()?;
             if p.eat_any(&['⇔', '↔']) {
-                let right = p.implication()?;
-                if matches!(p.peek(), Some(Tok::Sym('⇔' | '↔'))) {
-                    return Err("chained ⇔ is ambiguous; add parentheses".to_string());
+                let right = p.disjunction()?;
+                if matches!(p.peek(), Some(Tok::Sym('⇔' | '↔' | '⇒' | '→'))) {
+                    return Err("⇔ next to ⇔ or ⇒ is ambiguous; add parentheses".to_string());
                 }
                 return Ok(bin(BinOp::Iff, left, right));
+            }
+            if p.eat_any(&['⇒', '→']) {
+                return p.implication(left);
             }
             Ok(left)
         })
     }
 
-    /// `⇒`, right-associative.
-    fn implication(&mut self) -> Result<Expr, String> {
+    /// The rest of `left⇒…`.
+    fn implication(&mut self, left: Expr) -> Result<Expr, String> {
         self.nested(|p| {
-            let left = p.disjunction()?;
+            let mut right = p.disjunction()?;
             if p.eat_any(&['⇒', '→']) {
-                let right = p.implication()?;
-                return Ok(bin(BinOp::Implies, left, right));
+                right = p.implication(right)?;
             }
-            Ok(left)
+            if matches!(p.peek(), Some(Tok::Sym('⇔' | '↔'))) {
+                return Err("⇔ next to ⇔ or ⇒ is ambiguous; add parentheses".to_string());
+            }
+            Ok(bin(BinOp::Implies, left, right))
         })
     }
 
@@ -466,7 +497,8 @@ impl Parser {
                 };
                 let ty = p.type_ref()?;
                 for name in names {
-                    if name == "true" || name == "false" || binders.iter().any(|b| b.0 == name) {
+                    check_bindable(&name)?;
+                    if binders.iter().any(|b| b.0 == name) {
                         return Err(format!("cannot bind '{name}' here"));
                     }
                     binders.push((name, ty.clone()));
@@ -522,6 +554,7 @@ impl Parser {
         let mut params: Vec<(String, Option<TypeRef>)> = Vec::new();
         loop {
             let name = self.ident()?;
+            check_bindable(&name)?;
             if params.iter().any(|p| p.0 == name) {
                 return Err(format!("duplicate parameter '{name}'"));
             }

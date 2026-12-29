@@ -12,7 +12,6 @@ use crate::ast::canonical::{
 use pest::Parser;
 use std::collections::HashMap;
 use std::fmt;
-use std::ops::Range;
 
 // Import SRP content parsers
 use super::content::evidence_content::EvidenceEntry;
@@ -20,7 +19,7 @@ use super::content::{
     EvidenceContentParser, LambdaContentParser, LogicContentParser, MetaContentParser,
     TypeContentParser,
 };
-use super::notation::{self, NotationError};
+use super::notation::{self, NotationError, Statement};
 
 //
 // MODULE: TYPES AND CONFIGURATION
@@ -543,13 +542,18 @@ impl RobustAispParser {
         };
 
         let mut found = body.errors;
-        for span in body.preamble {
-            if let Err(e) = add_declaration(&mut document.metadata, input, span) {
+        let mut claims = Vec::new();
+        for statement in body.preamble {
+            if statement.is_claim {
+                claims.push(statement.at);
+            }
+            if let Err(e) = add_declaration(&mut document.metadata, &statement) {
                 found.push(e);
             }
         }
         let mut evidence_seen = false;
         let mut unmodelled = Vec::new();
+        let mut unmodelled_definitions = false;
         let mut not_analysed = Vec::new();
         let mut not_checked = Vec::new();
         for block in body.blocks {
@@ -566,14 +570,23 @@ impl RobustAispParser {
             match category {
                 "Ω" | "Σ" | "Γ" | "Λ" | "Ε" => {
                     let target = block_for(&mut document.blocks, category);
-                    for span in block.statements {
-                        if !add_statement(target, &input[span.clone()]) {
-                            unmodelled.push(span.start);
+                    for statement in block.statements {
+                        // Rules are left to the solver, which decides or says it cannot.
+                        if statement.is_claim && category != "Γ" {
+                            claims.push(statement.at);
+                        }
+                        if !add_statement(target, &statement.text) {
+                            unmodelled.push(statement.at);
+                            unmodelled_definitions |= category != "Γ";
                         }
                     }
                 }
                 // Says how errors are handled, not what holds.
-                "Χ" => not_analysed.push((block.span.start, block.name)),
+                "Χ" => {
+                    let stated = block.statements.iter().filter(|s| s.is_claim);
+                    claims.extend(stated.map(|s| s.at));
+                    not_analysed.push((block.span.start, block.name));
+                }
                 // The specification's other blocks, and those of existing documents.
                 "ℭ" | "ℜ" | "Θ" | "ℑ" | "Δ" | "Ι" | "Π" | "Τ" => {
                     not_checked.push((block.span.start, block.name))
@@ -616,10 +629,28 @@ impl RobustAispParser {
                 "State what must be checked as ⟦Γ⟧ rules".to_string(),
             ));
         }
+        if let Some(first) = claims.first() {
+            let (line, column) = line_column(input, *first);
+            warnings.push(ParseWarning::new(
+                WarningType::NotAnalysed,
+                line,
+                column,
+                format!(
+                    "{} statement(s) outside ⟦Γ⟧ claim something that is not checked; \
+                     the first is at line {line}",
+                    claims.len()
+                ),
+                "State what must be checked as ⟦Γ⟧ rules".to_string(),
+            ));
+        }
         if let Some(first) = unmodelled.first() {
             let (line, column) = line_column(input, *first);
             warnings.push(ParseWarning::new(
-                WarningType::AmbiguousConstruct,
+                if unmodelled_definitions {
+                    WarningType::NotAnalysed
+                } else {
+                    WarningType::AmbiguousConstruct
+                },
                 line,
                 column,
                 format!(
@@ -710,13 +741,18 @@ impl RobustAispParser {
         }
 
         // Check for Unicode normalization attacks
-        if self.has_unicode_normalization_issues(input) {
+        if let Some((at, c)) = self.find_hidden_character(input) {
+            let (line, column) = line_column(input, at);
             return Some(SecurityIssue::new(
                 SecurityIssueType::UnicodeNormalizationAttack,
                 SecuritySeverity::Medium,
-                "Potential Unicode normalization attack detected".to_string(),
-                (0, 0),
-                "Normalize Unicode input before processing".to_string(),
+                format!(
+                    "line {line}, column {column}: U+{:04X} is invisible or moves the text \
+                     around it",
+                    c as u32
+                ),
+                (at, at + c.len_utf8()),
+                "Remove the character".to_string(),
             ));
         }
 
@@ -743,19 +779,39 @@ impl RobustAispParser {
         max_depth
     }
 
-    fn has_unicode_normalization_issues(&self, input: &str) -> bool {
-        // Characters that are invisible or reorder the text around them, so that
-        // what a reader sees is not what is parsed. None has a use in AISP.
-        input.chars().any(|c| {
-            matches!(c,
-                '\u{200B}'..='\u{200F}' // zero-width characters, directional marks
-                | '\u{202A}'..='\u{202E}' // bidirectional embeddings and overrides
-                | '\u{2060}'..='\u{2064}' // invisible operators
-                | '\u{2066}'..='\u{2069}' // bidirectional isolates
-                | '\u{FEFF}' // byte order mark
-            ) || (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    /// The first character that is invisible or reorders the text around it, so
+    /// that what a reader sees is not what is parsed. None has a use in AISP.
+    fn find_hidden_character(&self, input: &str) -> Option<(usize, char)> {
+        let mut previous = ' ';
+        input.char_indices().find(|&(at, c)| {
+            let previous = std::mem::replace(&mut previous, c);
+            match c {
+                '\t' | '\n' => false,
+                // Alone it is shown as a line break, but does not end a comment here.
+                '\r' => !input[at..].starts_with("\r\n"),
+                // Selects how an emoji before it is drawn
+                '\u{FE0E}' | '\u{FE0F}' => previous.is_ascii() || previous.is_alphanumeric(),
+                _ => c.is_control() || is_hidden(c),
+            }
         })
     }
+}
+
+/// Format characters (Unicode category Cf), other characters that are drawn as
+/// nothing (Default_Ignorable_Code_Point), and the line and paragraph separators.
+fn is_hidden(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}'
+        | '\u{0890}' | '\u{0891}' | '\u{08E2}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}' // zero-width characters, directional marks
+        | '\u{2028}'..='\u{202E}' // separators, bidirectional embeddings and overrides
+        | '\u{2060}'..='\u{206F}' // invisible operators, bidirectional isolates
+        | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' // byte order mark
+        | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}') // tags, variation selectors
 }
 
 fn line_column(input: &str, at: usize) -> (usize, usize) {
@@ -778,10 +834,9 @@ fn notation_error(input: &str, error: &NotationError) -> ParseError {
 /// Record `γ≔…`, `ρ≔…` or `⊢…`, all that may stand between header and blocks.
 fn add_declaration(
     metadata: &mut DocumentMetadata,
-    input: &str,
-    span: Range<usize>,
+    statement: &Statement,
 ) -> Result<(), NotationError> {
-    let text = &input[span.clone()];
+    let text = &statement.text;
     if let Some((name, value)) = text.split_once(['≔', '≜']) {
         let value = value.trim();
         match name.trim() {
@@ -802,7 +857,7 @@ fn add_declaration(
         return Ok(());
     }
     Err(NotationError {
-        at: span.start,
+        at: statement.at,
         message: "expected 'γ≔…', 'ρ≔…', '⊢…' or a block".to_string(),
     })
 }
@@ -873,7 +928,9 @@ fn empty_evidence() -> AispBlock {
 /// Add a well-formed statement to its block. Returns whether it was modelled:
 /// one that was not is kept as text only.
 fn add_statement(block: &mut AispBlock, text: &str) -> bool {
-    let models = |rule| AispParser::parse(rule, text).is_ok();
+    // Comments are gone, so these are symbols, which the grammar would skip.
+    let has_comment_sign = ["//", "#", ";;"].iter().any(|sign| text.contains(sign));
+    let models = |rule| !has_comment_sign && AispParser::parse(rule, text).is_ok();
     let definition = text
         .split_once('≜')
         .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()));

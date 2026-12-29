@@ -8,16 +8,12 @@
 # differ anywhere outside their ⟦Γ⟧ block.
 #
 # Verdict on this path, from the CLI's formal-verification counts (the status
-# string is a confidence band, aisp-cli/src/main.rs:409-415, shown but unused):
-#   proved  = a formal result with properties_checked > 0 and proven == checked
-#   refuted = a formal result with proven < checked
-#   none    = anything else: no formal result, no output.
+# string is shown but unused):
+#   proved  = properties_checked > 0 and all of them proven
+#   refuted = properties_refuted > 0, which takes a counterexample
+#   none    = anything else: a rule left unknown, no formal result, no output.
 #   unstable = the verdict changed between a forward and a reverse pass over
 #             the corpus (counts as no verdict).
-# This is coarser than the driver's: the CLI's JSON reports only how many
-# components passed, so "refuted" here means some component failed, whatever
-# the reason, where the driver requires a counterexample. The CLI also hides
-# parse errors, which the driver turns into "none".
 #
 # A verdict counts only if the rule decided it: a row agrees only if its
 # verdict matches the manifest AND its partner's verdict matches the partner's
@@ -30,7 +26,7 @@ cd "$(dirname "$0")/lemmas"
 B="${AISP_CLI:-aisp-cli}"
 command -v "$B" >/dev/null || { echo "run.sh: aisp-cli not found (set AISP_CLI)" >&2; exit 2; }
 
-# Prints "valid status checked proven verdict" for one document. aisp-cli exits
+# Prints "valid status checked proven refuted verdict" for one document. aisp-cli exits
 # 1 for an invalid document, which a refutation may produce, so its exit status
 # must not abort the run: the verdict is read from the JSON instead.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -44,15 +40,16 @@ probe() {
   r=$(jq -r '[ (if .valid == null then "none" else (.valid|tostring) end),
                (.formal_verification.status // "none"),
                (.formal_verification.properties_checked // "-" | tostring),
-               (.formal_verification.properties_proven // "-" | tostring) ] | join(" ")' \
+               (.formal_verification.properties_proven // "-" | tostring),
+               (.formal_verification.properties_refuted // "-" | tostring) ] | join(" ")' \
        <<<"$j" 2>/dev/null) || r=""
-  [[ -n $r ]] || r="none none - -"
-  local v s c p; read -r v s c p <<<"$r"
+  [[ -n $r ]] || r="none none - - -"
+  local v s c p n; read -r v s c p n <<<"$r"
   local verdict=none
-  if [[ $c =~ ^[0-9]+$ && $p =~ ^[0-9]+$ ]]; then
-    if (( c > 0 && p == c )); then verdict=proved; elif (( p < c )); then verdict=refuted; fi
+  if [[ $c =~ ^[0-9]+$ && $p =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]]; then
+    if (( c > 0 && p == c )); then verdict=proved; elif (( n > 0 )); then verdict=refuted; fi
   fi
-  echo "$v $s $c $p $verdict"
+  echo "$v $s $c $p $n $verdict"
 }
 
 source ../corpus.sh
@@ -75,8 +72,8 @@ printf '| lemma | expected | valid | formal status | proven/checked | verdict | 
 for f in *.aisp; do
   id=${f%.aisp}
   exp=${EXPECT[$id]}
-  read -r v s c p verdict <<<"${V[$id]}"
-  read -r _ _ _ _ pv <<<"${V[${PARTNER[$id]}]}"
+  read -r v s c p _ verdict <<<"${V[$id]}"
+  read -r _ _ _ _ _ pv <<<"${V[${PARTNER[$id]}]}"
   if [[ $verdict == "$exp" && $pv == "${EXPECT[${PARTNER[$id]}]}" ]]; then a=yes; else a=**no**; fail=1; fi
   printf '| %s | %s | %s | %s | %s/%s | %s | %s | %s |\n' "$id" "$exp" "$v" "$s" "$p" "$c" "$verdict" "$pv" "$a"
 done

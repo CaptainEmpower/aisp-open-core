@@ -395,6 +395,8 @@ impl AispValidator {
             None => {
                 let error_message = if !parse_result.errors.is_empty() {
                     parse_result.errors[0].message.clone()
+                } else if let Some(issue) = parse_result.security_issues.first() {
+                    issue.description.clone()
                 } else {
                     "Failed to parse document".to_string()
                 };

@@ -102,7 +102,7 @@ jobs:
           cargo build --locked --release -p aisp-cli
           AISP_CLI="$PWD/target/release/aisp-cli" evidence/camel-lemmas/run.sh
       - name: Library verdicts
-        run: cargo run --release --manifest-path evidence/camel-lemmas/driver/Cargo.toml -- evidence/camel-lemmas/lemmas
+        run: cargo run --locked --release --manifest-path evidence/camel-lemmas/driver/Cargo.toml -- evidence/camel-lemmas/lemmas
 
   audit:
     name: Dependency audit

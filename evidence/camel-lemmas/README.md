@@ -39,8 +39,8 @@ verifier, not camel-core.
 **Pass criterion:** every `F*` and `C1`/`C3` lemma is refuted, and every `T*` and
 `C2`/`C4` lemma is proved. A result of `Unknown` counts as *not refuted*.
 
-A verdict counts only if the lemma's rule decided it. Neither verifier entry point
-reports a per-rule result, so `run.sh` and the driver use the same proxy for it. All
+A verdict counts only if the lemma's rule decided it. `run.sh` and the driver do not
+take the verifier's word for that, and use the same proxy for it. All
 three runners, `ground-truth.sh` included, refuse a corpus that breaks the rules it
 rests on (`corpus.sh`, and the same checks in the driver):
 
@@ -75,10 +75,8 @@ with exit 2.
 
 This shows only that the output is sensitive to the rule. It does not show the output
 is *correct* beyond matching the expected verdicts. What counts as *proved* and
-*refuted* differs by entry point, because each exposes different information; see
-the headers of `run.sh` and `driver/src/main.rs`. The driver's definition is the
-strict one. The CLI reports only component counts and hides parse errors, so its
-"refuted" means some component failed.
+*refuted* is defined in the headers of `run.sh` and `driver/src/main.rs`. In both,
+*refuted* takes a counterexample.
 
 Run (each exits 1 on any disagreement and 2 on a malformed corpus):
 

@@ -24,25 +24,28 @@ fn test_adversarial_resistance() {
         // Unicode direction override attacks
         (
             "unicode_override",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  evil≜\"user\u{202e}admin\u{202c}\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  evil≜\"user\u{202e}admin\u{202c}\"\n}",
         ),
         // Mathematical symbol spoofing
         (
             "math_spoofing",
-            "𝔸5.1.Test\n\n⟦Γ:Rules⟧{\n  rule≜∀х∈ℝ.evil(х)\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Γ:Rules⟧{\n  rule≜∀х∈ℝ.evil(х)\n}",
         ), // Cyrillic х
         // Homoglyph attacks
-        ("homoglyph", "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  dоmain≜\"test\"\n}"), // Cyrillic о
+        (
+            "homoglyph",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  dоmain≜\"test\"\n}",
+        ), // Cyrillic о
         // Zero-width character injection
         (
             "zero_width",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  ad\u{200D}min≜\"test\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  ad\u{200D}min≜\"test\"\n}",
         ),
         // Extremely long content (resource exhaustion) - assign to variable first
         ("long_content", {
             static LONG_CONTENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                 format!(
-                    "𝔸5.1.Test\n\n⟦Ω:Meta⟧{{\n  data≜\"{}\"\n}}",
+                    "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{{\n  data≜\"{}\"\n}}",
                     "A".repeat(100_000)
                 )
             });
@@ -52,7 +55,7 @@ fn test_adversarial_resistance() {
         ("deep_nesting", {
             static DEEP_NESTING: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                 format!(
-                    "𝔸5.1.Test\n\n⟦Ω:Meta⟧{{\n  nested≜\"{}\"\n}}",
+                    "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{{\n  nested≜\"{}\"\n}}",
                     "(".repeat(1000) + &")".repeat(1000)
                 )
             });
@@ -214,22 +217,22 @@ fn test_known_vulnerability_regression() {
         // Example: Path traversal attempt
         (
             "path_traversal",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  include≜\"../../../etc/passwd\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  include≜\"../../../etc/passwd\"\n}",
         ),
         // Example: Command injection attempt
         (
             "command_injection",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  cmd≜\"; rm -rf /\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  cmd≜\"; rm -rf /\"\n}",
         ),
         // Example: XXE-style attack
         (
             "xxe_style",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  entity≜\"<!ENTITY xxe SYSTEM 'file:///etc/passwd'>\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  entity≜\"<!ENTITY xxe SYSTEM 'file:///etc/passwd'>\"\n}",
         ),
         // Example: Script injection
         (
             "script_injection",
-            "𝔸5.1.Test\n\n⟦Ω:Meta⟧{\n  script≜\"<script>alert('xss')</script>\"\n}",
+            "𝔸5.1.Test@2026-01-01\n\n⟦Ω:Meta⟧{\n  script≜\"<script>alert('xss')</script>\"\n}",
         ),
     ];
 

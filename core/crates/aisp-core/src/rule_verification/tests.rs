@@ -1,11 +1,16 @@
 use super::*;
 use crate::ast::canonical::{
-    DocumentHeader, DocumentMetadata, FunctionsBlock, RulesBlock, TypesBlock,
+    DocumentHeader, DocumentMetadata, FunctionsBlock, MetaBlock, RulesBlock, TypesBlock,
 };
 
 fn report(types: &[&str], functions: &[&str], rules: &[&str]) -> RuleVerificationReport {
+    let document = document(types, functions, rules);
+    verify_rules(&document, Duration::from_secs(10), Duration::from_secs(60))
+}
+
+fn document(types: &[&str], functions: &[&str], rules: &[&str]) -> CanonicalAispDocument {
     let own = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let document = CanonicalAispDocument {
+    CanonicalAispDocument {
         header: DocumentHeader::new("5.1".into(), "t".into(), "2026-01-01".into()),
         metadata: DocumentMetadata {
             domain: None,
@@ -29,8 +34,7 @@ fn report(types: &[&str], functions: &[&str], rules: &[&str]) -> RuleVerificatio
             }),
         ],
         span: None,
-    };
-    verify_rules(&document, Duration::from_secs(10), Duration::from_secs(60))
+    }
 }
 
 fn outcome(rule: &str) -> RuleOutcome {
@@ -138,6 +142,17 @@ fn out_of_fragment_is_unknown_never_proved() {
         ("∀x∈ℕ:x%0=x%0", "'%'"),
         ("□(⊤)", "temporal"),
         ("∀a,b,c∈ℕ:a<b<c", "chained"),
+        // The specification does not order ⇒ and ⇔ as is usual.
+        ("∀p,q∈𝔹:p⇒q↔q", "add parentheses"),
+        ("∀p,q∈𝔹:p⇔q⇒q", "add parentheses"),
+        ("∀p,q∈𝔹:p⇔q⇔q", "add parentheses"),
+        // A variable hides the type of the same name.
+        ("∀Natural∈𝒫(ℤ):∀x∈Natural:x≥0", "is a variable"),
+        ("∀Natural∈𝒫(ℤ):∃s∈𝒫(Natural):⊤", "is a variable"),
+        // Comments are removed before; what is left is not one.
+        ("∀x∈ℕ:x≥0 // x<x", "unsupported syntax"),
+        ("∀x∈ℕ:x≥0 # x<x", "unsupported syntax"),
+        ("∀x∈ℕ:x≥0 ;; x<x", "unsupported syntax"),
         ("∀x∈ℕ:x+1", "non-boolean"),
         ("∀p∈𝔹:p≤p", "non-number"),
         // A provable prefix must not stand in for the whole rule.
@@ -152,7 +167,7 @@ fn out_of_fragment_is_unknown_never_proved() {
 
 #[test]
 fn bad_definitions_are_unknown() {
-    let cases: [(&[&str], &[&str], &str, &str); 7] = [
+    let cases: [(&[&str], &[&str], &str, &str); 17] = [
         (&[], &["f≜λx.f(x)"], "∀x∈ℕ:f(x)=f(x)", "recursive"),
         (&[], &["f≜λx.g(x)", "g≜λx.f(x)"], "∀x∈ℕ:f(x)=0", "recursive"),
         (&[], &["f≜λx.⊤", "f≜λx.⊥"], "∀x∈ℕ:f(x)", "more than once"),
@@ -161,6 +176,27 @@ fn bad_definitions_are_unknown() {
         (&["T≜T"], &[], "∀x∈T:⊤", "itself"),
         // A document's own definition hides the built-in name.
         (&["Real≜{A,B}"], &[], "∀x∈Real:x=x", "outside the fragment"),
+        (&["Real≔{A,B}"], &[], "∀x∈Real:x=x", "outside the fragment"),
+        // However the second definition is written, it leaves no single meaning.
+        (&["T≜ℕ", "T≜ℤ"], &[], "∀x∈T:x≥0", "more than once"),
+        (&["T≜ℕ", "T≔ℤ"], &[], "∀x∈T:x≥0", "more than once"),
+        (&["T≜ℕ", "T:Type≜ℤ"], &[], "∀x∈T:x≥0", "more than once"),
+        (&[], &["f≜λx.⊤", "f≔λx.⊥"], "∀x∈ℕ:f(x)", "more than once"),
+        (&[], &["f≜λx.⊤", "f(x)≜⊥"], "∀x∈ℕ:f(x)", "more than once"),
+        (&[], &["f≜λ(true).true"], "∀p∈𝔹:f(p)", "cannot bind"),
+        (&[], &["true≜⊥"], "true", "redefines 'true'"),
+        (
+            &["T≜ℕ"],
+            &["A≜λT.∀x∈T:x≥0"],
+            "∀T∈𝒫(ℤ):A(T)",
+            "is a variable",
+        ),
+        (
+            &["T≜ℕ"],
+            &["f≜λ(T,x:T).x≥0"],
+            "∀x∈ℕ:f(x,x)",
+            "is a variable",
+        ),
     ];
     for (types, functions, rule, why) in cases {
         unknown(
@@ -171,6 +207,44 @@ fn bad_definitions_are_unknown() {
 }
 
 #[test]
+fn a_definition_elsewhere_leaves_no_single_meaning() {
+    let mut document = document(&["T≜ℕ"], &["f≜λx.⊤"], &["∀x∈T:⊤", "∀x∈ℕ:⊤", "f(0)"]);
+    let raw_entries = ["T≜ℤ", "ℕ≜ℤ", "f≜λx.⊥"].map(String::from).to_vec();
+    document.blocks.push(CanonicalAispBlock::Meta(MetaBlock {
+        entries: HashMap::new(),
+        raw_entries,
+        span: None,
+    }));
+    let report = verify_rules(&document, Duration::from_secs(10), Duration::from_secs(60));
+    for rule in report.rules {
+        unknown(rule.outcome, "defined outside");
+    }
+}
+
+#[test]
+fn membership_in_a_type_or_set_is_checked() {
+    refuted("∀x∈ℤ:x∈ℕ");
+    refuted("∀x∈ℤ:x∉ℕ");
+    refuted("∀x∈ℕ:x∉ℕ");
+    proved("∀x∈ℕ:x∈ℤ");
+    proved("∀x∈ℕ:x∉∅");
+    refuted("∀x∈ℕ:x∈∅");
+}
+
+#[test]
+fn time_limits_are_applied() {
+    // Fermat's theorem for cubes, which the solver does not find.
+    let hard = "∀a,b,c∈ℕ:a*a*a+b*b*b≠c*c*c∨a=0∨b=0";
+    let document = document(&[], &[], &[hard, hard, hard]);
+    let start = Instant::now();
+    let limit = Duration::from_secs(1);
+    let rules = verify_rules(&document, limit, limit).rules;
+    assert!(start.elapsed() < Duration::from_secs(20));
+    unknown(rules[0].outcome.clone(), "gave up");
+    unknown(rules[2].outcome.clone(), "budget exhausted");
+}
+
+#[test]
 fn hostile_rules_are_bounded() {
     let start = Instant::now();
     let deep = format!("∀x∈ℕ:{}x=x{}", "(".repeat(900), ")".repeat(900));
@@ -178,6 +252,10 @@ fn hostile_rules_are_bounded() {
     unknown(outcome(&format!("{}⊤", "¬".repeat(1_900))), "nested deeper");
     let long = format!("∀x∈ℕ:x=x{}", "+x".repeat(900));
     unknown(outcome(&long), "chain longer");
+    unknown(
+        outcome(&format!("∀x∈ℕ:x*{}≡x", "9".repeat(250_000))),
+        "digits",
+    );
     // f29 unfolds to 2^30 terms.
     let doubling: Vec<String> = (0..30)
         .map(|i| match i {

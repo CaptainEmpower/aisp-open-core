@@ -3,9 +3,10 @@
 # ═══════════════════════════════════════════════════════════════
 target/
 **/*.rs.bk
-# The root Cargo.lock is committed: the CLI ships from it.
+# Committed: the CLI ships from one, and CI runs the corpus driver from the other.
 Cargo.lock
 !/Cargo.lock
+!/evidence/camel-lemmas/driver/Cargo.lock
 *.pdb
 *.rlib
 

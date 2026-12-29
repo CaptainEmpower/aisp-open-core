@@ -94,12 +94,22 @@ pub fn verify_rules(
 ) -> RuleVerificationReport {
     let start = Instant::now();
     let defs = definitions(document);
+    // They are read as constants, so another meaning cannot be honoured.
+    let redefined = ["true", "false"]
+        .into_iter()
+        .find(|n| defs.types.contains_key(*n) || defs.functions.contains_key(*n));
     let rules = rule_texts(document)
         .into_iter()
         .map(|rule| {
             let rule_start = Instant::now();
             let budget = timeout_per_rule.min(total_timeout.saturating_sub(start.elapsed()));
-            let (outcome, query) = verify_rule(rule, &defs, budget);
+            let (outcome, query) = match redefined {
+                Some(name) => {
+                    let reason = format!("the document redefines '{name}'");
+                    (RuleOutcome::Unknown { reason }, None)
+                }
+                None => verify_rule(rule, &defs, budget),
+            };
             RuleResult {
                 rule: rule.trim().to_string(),
                 outcome,
@@ -216,6 +226,8 @@ fn rule_texts(document: &CanonicalAispDocument) -> Vec<&str> {
 
 fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
     let mut defs = encode::Definitions::default();
+    // Names defined where the rules do not look.
+    let mut elsewhere = Vec::new();
     for block in &document.blocks {
         match block {
             CanonicalAispBlock::Types(types) => {
@@ -243,8 +255,18 @@ fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
                     insert_unique(&mut defs.functions, syntax::parse_function_definition(raw));
                 }
             }
-            _ => {}
+            CanonicalAispBlock::Rules(_) => {}
+            CanonicalAispBlock::Meta(meta) => elsewhere.extend(&meta.raw_entries),
+            CanonicalAispBlock::Evidence(evidence) => elsewhere.extend(&evidence.raw_evidence),
         }
+    }
+    for name in elsewhere.into_iter().flat_map(|s| syntax::defined_names(s)) {
+        let reason = "also defined outside ⟦Σ⟧ and ⟦Λ⟧".to_string();
+        if let Some(function) = defs.functions.get_mut(&name) {
+            *function = Err(reason.clone());
+        }
+        // Also hides a built-in type
+        defs.types.insert(name, Err(reason));
     }
     defs
 }
@@ -252,9 +274,9 @@ fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
 /// A name defined twice has no single meaning, so neither definition is used.
 fn insert_unique<T>(
     map: &mut HashMap<String, Result<T, String>>,
-    item: Option<(String, Result<T, String>)>,
+    items: Vec<(String, Result<T, String>)>,
 ) {
-    if let Some((name, value)) = item {
+    for (name, value) in items {
         map.entry(name)
             .and_modify(|v| *v = Err("defined more than once".to_string()))
             .or_insert(value);

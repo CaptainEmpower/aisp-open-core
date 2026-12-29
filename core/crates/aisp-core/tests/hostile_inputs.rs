@@ -32,6 +32,9 @@ fn hostile_rules_are_rejected_quickly() {
         ),
         ("indexing", format!("{}x", "a[".repeat(20_000))),
         ("power set of a name", "𝒫A".to_string()),
+        ("negated operator name", "¬OR".to_string()),
+        ("negated operator names", "p∧¬AND∨(¬XOR)".to_string()),
+        ("marks", "²".repeat(100_000)),
     ];
 
     for (name, rules) in cases {

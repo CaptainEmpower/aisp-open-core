@@ -299,11 +299,10 @@ impl LogicContentParser {
     /// Try to parse unary expression
     fn try_parse_unary_expression(text: &str, depth: usize) -> Option<LogicalExpression> {
         if text.starts_with('¬') || Self::word_at(text, 0, "NOT") {
-            let operand_text = if text.starts_with('¬') {
-                // Skip the ¬ character properly using char boundaries
-                &text[text.char_indices().nth(1).map(|(i, _)| i).unwrap_or(1)..].trim()
+            let operand_text = if let Some(operand) = text.strip_prefix('¬') {
+                operand.trim()
             } else {
-                &text[3..].trim() // Skip "NOT"
+                text[3..].trim() // Skip "NOT"
             };
 
             let operand = Box::new(Self::parse_expression(operand_text, depth + 1));

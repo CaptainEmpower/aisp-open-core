@@ -1,5 +1,10 @@
 # Formal Verification Analysis: AISP 5.1 Reference.md
 
+> **Retracted (2026-12).** This was written while the verifier reported every rule as proved, false ones included (#33, #34). Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 ## Executive Summary
 
 Our AISP 5.1 formal verification system provides **comprehensive mathematical verification** with sophisticated error detection capabilities. However, the reference.md contains complex specifications that reveal both our system's strengths and areas requiring enhanced mathematical theorem proving.

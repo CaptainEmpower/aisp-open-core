@@ -1,6 +1,7 @@
 //! End-to-end tests of the `aisp-cli` binary.
 
 use assert_cmd::Command;
+use predicates::prelude::*;
 use predicates::str::contains;
 use std::path::PathBuf;
 
@@ -83,6 +84,25 @@ fn analyze_prints_its_analysis() {
         .assert()
         .success()
         .stdout(contains("Quality:"));
+    cli()
+        .args(["-l", "formal", "analyze"])
+        .arg(lemma("C1-contradiction"))
+        .assert()
+        .failure();
+}
+
+#[test]
+fn a_rule_is_printed_on_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("forged.aisp");
+    let source = std::fs::read_to_string(lemma("C2-tautology")).unwrap();
+    std::fs::write(&file, source.replace("∀x∈ℕ:", "∀x∈ℕ:x<x∧\n    ✓≡✓∧")).unwrap();
+    cli()
+        .args(["-l", "formal"])
+        .arg(&file)
+        .assert()
+        .failure()
+        .stdout(contains("x<x∧ ✓≡✓∧"));
 }
 
 #[test]
@@ -118,4 +138,19 @@ fn a_partly_parsed_document_fails_unless_allowed() {
         .arg(&file)
         .assert()
         .failure();
+}
+
+/// Every rule holds, but the document claims more than its rules.
+#[test]
+fn unchecked_claims_are_not_reported_as_all_verified() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("claim.aisp");
+    let source = std::fs::read_to_string(lemma("C2-tautology")).unwrap();
+    std::fs::write(&file, format!("{source}⟦Θ:Proofs⟧{{\n  0≡1\n}}\n")).unwrap();
+    cli()
+        .args(["-l", "formal", "-f", "json"])
+        .arg(&file)
+        .assert()
+        .failure()
+        .stdout(contains("Incomplete").and(contains("AllVerified").not()));
 }

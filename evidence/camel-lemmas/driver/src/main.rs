@@ -22,10 +22,6 @@
 //! The corpus is judged twice, forward and in reverse; a lemma whose verdict
 //! differs between the two passes gets none.
 //!
-//! This is stricter than `run.sh`'s verdict for the CLI. The CLI's JSON reports
-//! only how many components passed and hides parse errors, so there "refuted"
-//! means some component failed, for whatever reason.
-//!
 //! The pairing rule is shared with `run.sh`: a row agrees only if its verdict
 //! matches the manifest AND its partner's verdict matches the partner's (the
 //! opposite one, so the two differ). `FormalVerifier` also

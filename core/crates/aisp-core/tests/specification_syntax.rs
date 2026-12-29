@@ -130,6 +130,40 @@ fn notation_that_is_not_modelled_is_kept_and_reported() {
 }
 
 #[test]
+fn hidden_characters_are_rejected_where_they_stand() {
+    for c in [
+        '\u{200B}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{FEFF}',
+        '\u{2028}',
+        '\r',
+        '\u{61C}',
+        '\u{AD}',
+        '\u{180E}',
+        '\u{206A}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FFF9}',
+        '\u{E0041}',
+    ] {
+        for (from, to) in [
+            ("\"b\"", format!("\"b{c}\"")),
+            ("a≜", format!(";; no{c}te\n  a≜")),
+        ] {
+            let result = AispValidator::new().validate(&VALID.replace(from, &to));
+            assert!(!result.valid, "U+{:04X}", c as u32);
+            let error = result.error.unwrap().to_string();
+            assert!(error.contains("line 4, column"), "{error}");
+            assert!(error.contains(&format!("U+{:04X}", c as u32)), "{error}");
+        }
+    }
+    assert!(is_valid(&VALID.replace('\n', "\r\n")));
+    assert!(is_valid(&VALID.replace("\"b\"", "\"✖\u{FE0F}\"")));
+}
+
+#[test]
 fn a_second_evidence_block_is_rejected() {
     assert!(!is_valid(&format!("{VALID}⟦Ε⟧⟨δ≜0.1⟩\n")));
 }
@@ -154,6 +188,28 @@ fn unchecked_claims_are_not_formally_verified() {
     let result = validator.validate(VALID);
     assert!(result.valid, "{:?}", result.error);
 
+    // Nor in any other block, nor before the first
+    let claim = "∀x∈ℕ:x<x";
+    for (from, to) in [
+        ("⟦Ω:Meta⟧", format!("⊢{claim}\n⟦Ω:Meta⟧")),
+        ("a≜\"b\"", format!("a≜\"b\"\n  {claim}")),
+        ("T≜ℕ", format!("T≜ℕ\n  {claim}")),
+        ("T≜ℕ", "T≜ℕ\n  User≜⟨id:ℕ⟩".to_string()),
+        ("f≜λx.x", format!("f≜λx.x\n  {claim}")),
+        ("a≜\"b\"", format!("a≜b ⟦Γ:B⟧{{{claim}}}")),
+        (
+            "⟦Λ:Funcs⟧",
+            format!("⟦Χ:Errors⟧{{\n  {claim}\n}}\n⟦Λ:Funcs⟧"),
+        ),
+        ("δ≜0.8", format!("δ≜0.8;⊢{claim}")),
+    ] {
+        let source = VALID.replace(from, &to);
+        assert!(is_valid(&source), "{to}");
+        let result = validator.validate(&source);
+        assert!(result.rule_verification.unwrap().all_proved(), "{to}");
+        assert!(!result.valid, "{to}");
+    }
+
     let source = VALID.replace("⟦Λ:Funcs⟧", "⟦Ι:Invariants⟧{\n  0≡1\n}\n⟦Λ:Funcs⟧");
     let parsed = RobustAispParser::new().parse(&source);
     assert_eq!(parsed.warnings[0].warning_type, WarningType::NotAnalysed);
@@ -161,4 +217,27 @@ fn unchecked_claims_are_not_formally_verified() {
     let result = validator.validate(&source);
     assert!(!result.valid);
     assert!(result.error.unwrap().to_string().contains("Invariants"));
+}
+
+/// What is a comment must not differ between reading a rule and proving it.
+#[cfg(feature = "z3-verification")]
+#[test]
+fn comments_do_not_change_what_is_proved() {
+    let validator = AispValidator::with_config(ValidationConfig {
+        enable_formal_verification: true,
+        ..ValidationConfig::default()
+    });
+    for (definition, rule, proved) in [
+        ("T≜ℕ", "∀x∈T: // all\n  x≥0 ;; true\n", true),
+        ("Natural // the ≜ sign\n  ≜ℤ", "∀x∈Natural:x≥0", false),
+        ("T≜ℕ\n  T // c≜\n  ≜ℤ", "∀x∈T:x≥0", false),
+        ("T≜ℕ", "∀x∈ℕ:g(x,#,x)∧x<x∧g(x,\n  x)", false),
+    ] {
+        let source = VALID
+            .replace("T≜ℕ", definition)
+            .replace("∀x∈T:x≥0", rule)
+            .replace("f≜λx.x", "g≜λ(a,b).a≡b");
+        assert!(is_valid(&source), "{rule}");
+        assert_eq!(validator.validate(&source).valid, proved, "{rule}");
+    }
 }

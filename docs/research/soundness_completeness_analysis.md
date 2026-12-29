@@ -1,5 +1,10 @@
 # AISP Formal Verification: Soundness & Completeness Analysis
 
+> **Retracted (2026-12).** This describes the implementation of January 2026, which has since been replaced. Nothing in it should be relied on. For what is
+> actually verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 ## Executive Summary
 
 This analysis evaluates the theoretical soundness and completeness properties of the AISP formal verification system from a formal methods perspective. Given that the implementation is non-functional (due to Z3 compilation issues), this analysis focuses on the **theoretical framework** and **mathematical foundations**.

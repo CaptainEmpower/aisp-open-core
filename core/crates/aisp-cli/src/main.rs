@@ -70,7 +70,7 @@ struct Cli {
     #[arg(long = "formal-verification")]
     formal_verification: bool,
 
-    /// Z3 timeout in seconds, per rule
+    /// Z3 timeout in seconds, per rule. Z3 can overrun it on some non-linear rules
     #[cfg(feature = "z3-verification")]
     #[arg(long = "z3-timeout", default_value = "30")]
     z3_timeout: u64,
@@ -228,14 +228,15 @@ struct RuleSummary {
 
 impl FormalSummary {
     /// Every figure here comes from solver verdicts on the document's own rules.
-    fn new(report: &RuleVerificationReport, parsed_completely: bool) -> Self {
+    fn new(report: &RuleVerificationReport, result: &aisp_core::ValidationResult) -> Self {
         let status = if report.refuted() > 0 {
             "Refuted"
-        } else if !parsed_completely {
+        } else if !result.parse_errors.is_empty() {
             "Incomplete"
         } else if report.rules.is_empty() {
             "NothingToVerify"
-        } else if report.all_proved() {
+        // The document may also make claims that no rule covers.
+        } else if report.all_proved() && result.valid {
             "AllVerified"
         } else {
             "Incomplete"
@@ -464,7 +465,7 @@ async fn validate_single_file(cli: &Cli, file: &Path) -> Result<CliValidationRes
     cli_result.formal_verification = validation_result
         .rule_verification
         .as_ref()
-        .map(|report| FormalSummary::new(report, validation_result.parse_errors.is_empty()));
+        .map(|report| FormalSummary::new(report, &validation_result));
 
     Ok(cli_result)
 }
@@ -567,7 +568,9 @@ fn output_human(cli: &Cli, results: &[CliValidationResult], detailed: bool) -> R
                         "refuted" => "✗".red(),
                         _ => "?".yellow(),
                     };
-                    println!("    {} {}", mark, rule.rule);
+                    // On one line, so that a rule cannot print a verdict of its own.
+                    let text: Vec<_> = rule.rule.split_whitespace().collect();
+                    println!("    {} {}", mark, text.join(" "));
                     if let Some(detail) = &rule.detail {
                         println!("        {}: {}", rule.outcome, detail);
                     }
@@ -638,7 +641,12 @@ async fn analyze_file(cli: &Cli, file: PathBuf, _symbols: bool, _complexity: boo
     }
 
     let result = validate_single_file(&detailed_cli, &file).await?;
-    output_results(&detailed_cli, &[result])
+    let valid = result.valid;
+    output_results(&detailed_cli, &[result])?;
+    if !valid {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// Check syntax of files (fast mode)

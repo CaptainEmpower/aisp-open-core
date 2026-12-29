@@ -108,7 +108,7 @@ pub(super) fn negated_query(rule: &Expr, defs: &Definitions) -> Result<Query, St
     } = body
     {
         for (name, ty) in binders {
-            let (term, range) = enc.bind(name, ty)?;
+            let (term, range) = enc.bind(name, ty, &env)?;
             declarations.push_str(&format!(
                 "(declare-const {} {})\n",
                 term.smt,
@@ -145,8 +145,13 @@ struct Encoder<'a> {
 impl Encoder<'_> {
     /// Fresh constant for a binder, plus the constraint its type imposes. Names
     /// are unique per query, so substitution cannot capture a variable.
-    fn bind(&mut self, name: &str, ty: &TypeRef) -> Result<(Term, Option<String>), String> {
-        let ty = self.resolve(ty)?;
+    fn bind(
+        &mut self,
+        name: &str,
+        ty: &TypeRef,
+        env: &Env,
+    ) -> Result<(Term, Option<String>), String> {
+        let ty = self.resolve_in(ty, |n| env.contains_key(n))?;
         let smt = format!("{name}!{}", self.fresh);
         self.fresh += 1;
         let range = match ty {
@@ -158,6 +163,20 @@ impl Encoder<'_> {
             _ => None,
         };
         Ok((Term { smt, ty }, range))
+    }
+
+    /// Resolve a type written where some names are variables, which hide types.
+    fn resolve_in(&self, ty: &TypeRef, is_variable: impl Fn(&str) -> bool) -> Result<Ty, String> {
+        let mut written = ty;
+        while let TypeRef::PowerSet(inner) = written {
+            written = inner;
+        }
+        match written {
+            TypeRef::Named(name) if is_variable(name) => {
+                Err(format!("'{name}' is a variable here, not a type"))
+            }
+            _ => self.resolve(ty),
+        }
     }
 
     /// Resolve a type through the document's `⟦Σ⟧` aliases.
@@ -273,7 +292,7 @@ impl Encoder<'_> {
                 let mut vars = String::new();
                 let mut ranges = Vec::new();
                 for (name, ty) in binders {
-                    let (term, range) = self.bind(name, ty)?;
+                    let (term, range) = self.bind(name, ty, &env)?;
                     vars.push_str(&format!("({} {})", term.smt, term.ty.sort()?));
                     ranges.extend(range);
                     env.insert(name.clone(), term);
@@ -401,7 +420,7 @@ impl Encoder<'_> {
             _ => None,
         };
         if let Some(t) = type_ref {
-            let target = self.resolve(&t)?;
+            let target = self.resolve_in(&t, |n| env.contains_key(n))?;
             return match (l.ty, target) {
                 (a, b) if a == b => Ok("true".to_string()),
                 (Ty::Nat | Ty::Int, Ty::Int | Ty::Real) => Ok("true".to_string()),
@@ -445,7 +464,8 @@ impl Encoder<'_> {
         for ((param, declared), arg) in lambda.params.iter().zip(args) {
             let arg = self.term(arg, env)?;
             if let Some(declared) = declared {
-                let declared = self.resolve(declared)?;
+                let is_parameter = |n: &str| lambda.params.iter().any(|p| p.0 == n);
+                let declared = self.resolve_in(declared, is_parameter)?;
                 let fits = arg.ty == declared
                     || matches!(
                         (arg.ty, declared),
