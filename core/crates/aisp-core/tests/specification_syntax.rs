@@ -1,22 +1,12 @@
 //! The parser reads the notation of the AISP 5.1 specification, and only that.
 
-use aisp_core::parser::robust_parser::{ParseResult, RobustAispParser, WarningType};
+use aisp_core::parser::robust_parser::{RobustAispParser, WarningType};
 use aisp_core::{AispValidator, ValidationConfig};
 use std::path::Path;
 
 fn repository_file(path: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     std::fs::read_to_string(root.join(path)).unwrap()
-}
-
-/// The lines, trimmed, on which `source` has syntax errors.
-fn lines_with_errors<'a>(source: &'a str, result: &ParseResult) -> Vec<&'a str> {
-    let lines: Vec<_> = source.lines().collect();
-    result
-        .errors
-        .iter()
-        .map(|e| lines[e.line - 1].trim())
-        .collect()
 }
 
 #[test]
@@ -51,23 +41,17 @@ fn the_reference_parses() {
     let start = reference.find("\n𝔸5.1.open-core-abstract@").unwrap() + 1;
     let document = reference[start..].split("\n```").next().unwrap();
     let result = RobustAispParser::new().parse(document);
-    assert_eq!(
-        lines_with_errors(document, &result),
-        [
-            // Operators without their operands
-            "Δ⊗λ≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]",
-            // English
-            "⟨id:20,name:\"Σ_512\",def:8×64 symbols,use:\"Deterministic parsing\"⟩",
-            "∴∀ψ_*.∃t:ℕ.search terminates at t",
-        ],
-        "{result}"
-    );
+    assert!(result.errors.is_empty(), "{result}");
 }
 
 #[test]
 fn the_example_documents_are_valid() {
-    for name in ["reference-formal", "comprehensive-reference"] {
-        let source = repository_file(&format!("docs/examples/{name}.aisp"));
+    for name in [
+        "docs/examples/reference-formal.aisp",
+        "docs/examples/comprehensive-reference.aisp",
+        "tests/fixtures/valid/reference_formal_test.aisp",
+    ] {
+        let source = repository_file(name);
         let result = AispValidator::new().validate(&source);
         assert!(result.valid, "{name}: {:?}", result.parse_errors);
     }

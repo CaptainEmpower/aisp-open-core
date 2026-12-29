@@ -341,7 +341,7 @@
   // Substitution and reduction
   substitute≜λx:Var.λe₁,e₂:Expr.e₁[x:=e₂]
   beta_reduce≜λe:Expr.
-    case[e≡App(Abs(x,body),arg)→substitute(x,arg,body),_→e]
+    case[e≡App(Abs(x,body),arg)→substitute(x,body,arg),_→e]
   
   // Church numerals and arithmetic
   church_zero≜λf.λx.x

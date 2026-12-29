@@ -264,7 +264,7 @@ All 20 core AISP features organized by category:
   F₁₇≜⟨SafetyGate,μ_r>τ⇒✂,"Auto-prune risk"⟩
   F₁₈≜⟨DPP,‖*init≜argmax det(Ker),"Diverse beams"⟩
   F₁₉≜⟨Contrastive,∇_θ←θ-η·∇(‖y-ŷ‖²),"Online learning"⟩
-  F₂₀≜⟨Σ_512,8×64 symbols,"Deterministic parsing"⟩
+  F₂₀≜⟨Σ_512,8cat×64sym,"Deterministic parsing"⟩
 }
 ```
 
@@ -512,7 +512,7 @@ The following is the complete formal specification of this repository, suitable 
   
   ;; Binding Determinism
   ∀A,B:|{Δ⊗λ(A,B)}|≡1
-  Δ⊗λ≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  Δ⊗λ≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
   
   ;; Hebbian Learning (10:1 Penalty)
   α≜0.1; β≜0.05; τ_v≜0.7
@@ -579,7 +579,7 @@ The following is the complete formal specification of this repository, suitable 
     ⟨id:17,name:"SafetyGate",def:μ_r>τ⇒✂,use:"Auto-prune risk"⟩,
     ⟨id:18,name:"DPP",def:‖*init≜argmax det(Ker),use:"Diverse beams"⟩,
     ⟨id:19,name:"Contrastive",def:∇_θ←θ-η·∇(‖y-ŷ‖²),use:"Online learning"⟩,
-    ⟨id:20,name:"Σ_512",def:8×64 symbols,use:"Deterministic parsing"⟩
+    ⟨id:20,name:"Σ_512",def:8cat×64sym,use:"Deterministic parsing"⟩
   ⟩
 }
 
@@ -594,7 +594,7 @@ The following is the complete formal specification of this repository, suitable 
   ∴∀p:tamper(𝒩)⇒SHA256(𝒩)≠ℋ.id⇒¬reach(p)
   π:CAS addressing;content-hash mismatch blocks∎
   
-  ∴∀ψ_*.∃t:ℕ.search terminates at t
+  ∴∀ψ_*.∃t:ℕ.terminates(search,t)
   π:|ψ_g(B_t)|<|ψ_g(B_{t-1})|∨t=T;ghost shrinks∨timeout∎
   
   ∴∀p∈result:μ_r(p)≤τ
