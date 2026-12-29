@@ -9,12 +9,22 @@ use super::verification_methods::VerificationMethods;
 use crate::ast::canonical::CanonicalAispDocument as AispDocument;
 use crate::ast::canonical::IntoCanonical;
 use crate::error::*;
-use crate::parser::robust_parser::ParseErrorType;
-use crate::parser::robust_parser::RobustAispParser;
+use crate::parser::robust_parser::{ParseErrorType, RobustAispParser, WarningType};
 use crate::rule_verification::{verify_rules, RuleVerificationReport};
 use crate::semantic::SemanticAnalyzer;
 use crate::AISP_VERSION;
 use std::time::Instant;
+
+/// What parsing hands to validation
+struct ParsedDocument {
+    document: AispDocument,
+    parse_time: std::time::Duration,
+    warnings: Vec<AispWarning>,
+    /// What could not be read
+    errors: Vec<String>,
+    /// Why nothing is known about a block whose claims are not checked
+    unchecked_block: Option<String>,
+}
 
 /// Main AISP validator engine
 ///
@@ -169,11 +179,16 @@ impl AispValidator {
         }
 
         // Parse document
-        let (document, parse_time, mut all_warnings, parse_errors) =
-            match self.parse_document(source, document_size) {
-                Ok(result) => result,
-                Err(validation_result) => return validation_result,
-            };
+        let ParsedDocument {
+            document,
+            parse_time,
+            warnings: mut all_warnings,
+            errors: parse_errors,
+            unchecked_block,
+        } = match self.parse_document(source, document_size) {
+            Ok(result) => result,
+            Err(validation_result) => return validation_result,
+        };
 
         // Validate document structure
         let structural_result = match self.structural_validator.validate_structure(&document) {
@@ -280,7 +295,9 @@ impl AispValidator {
 
         let failure = rule_verification
             .as_ref()
-            .and_then(|report| self.formal_failure(report, &parse_errors))
+            .and_then(|report| {
+                self.formal_failure(report, &parse_errors, unchecked_block.as_deref())
+            })
             .or_else(|| self.partial_parse_failure(&parse_errors));
         if let Some(error) = failure {
             result.reject(error);
@@ -317,11 +334,13 @@ impl AispValidator {
     ///
     /// A refuted rule always fails. With `strict_formal_verification` (the
     /// default) so does anything left unproved: a rule the solver did not
-    /// decide, a document with no rules, or content the parser dropped.
+    /// decide, a document with no rules, content the parser dropped, or a block
+    /// such as `⟦Θ⟧` whose claims are not checked.
     fn formal_failure(
         &self,
         report: &RuleVerificationReport,
         parse_errors: &[String],
+        unchecked_block: Option<&str>,
     ) -> Option<AispError> {
         let total = report.rules.len();
         let message = if report.refuted() > 0 {
@@ -330,6 +349,8 @@ impl AispValidator {
             return None;
         } else if !parse_errors.is_empty() {
             "Not formally verified: part of the document could not be parsed".to_string()
+        } else if let Some(block) = unchecked_block {
+            format!("Not formally verified: {block}")
         } else if total == 0 {
             "Not formally verified: the document has no ⟦Γ⟧ rules".to_string()
         } else if !report.all_proved() {
@@ -348,15 +369,7 @@ impl AispValidator {
         &self,
         source: &str,
         document_size: usize,
-    ) -> Result<
-        (
-            AispDocument,
-            std::time::Duration,
-            Vec<AispWarning>,
-            Vec<String>,
-        ),
-        ValidationResult,
-    > {
+    ) -> Result<ParsedDocument, ValidationResult> {
         let parse_start = Instant::now();
         let parser = RobustAispParser::new();
         let parse_result = parser.parse(source);
@@ -393,6 +406,12 @@ impl AispValidator {
         };
         let parse_time = parse_start.elapsed();
 
+        let unchecked_block = parse_result
+            .warnings
+            .iter()
+            .find(|w| w.warning_type == WarningType::NotAnalysed)
+            .map(|w| w.message.clone());
+
         // Collect parser warnings
         let mut all_warnings: Vec<AispWarning> = parse_result
             .warnings
@@ -420,7 +439,13 @@ impl AispValidator {
             )));
         }
 
-        Ok((document, parse_time, all_warnings, parse_errors))
+        Ok(ParsedDocument {
+            document,
+            parse_time,
+            warnings: all_warnings,
+            errors: parse_errors,
+            unchecked_block,
+        })
     }
 
     /// Perform semantic analysis

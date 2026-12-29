@@ -104,7 +104,7 @@ fn a_partly_parsed_document_fails_unless_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("partial.aisp");
     let source = std::fs::read_to_string(lemma("C2-tautology")).unwrap();
-    std::fs::write(&file, source.replace("∀x∈ℕ:", "∀x∈{}:")).unwrap();
+    std::fs::write(&file, source.replace("∀x∈ℕ:", "∀x∈:")).unwrap();
 
     cli()
         .arg(&file)

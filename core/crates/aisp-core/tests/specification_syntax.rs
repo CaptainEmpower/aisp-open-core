@@ -1,0 +1,158 @@
+//! The parser reads the notation of the AISP 5.1 specification, and only that.
+
+use aisp_core::parser::robust_parser::{ParseResult, RobustAispParser, WarningType};
+use aisp_core::{AispValidator, ValidationConfig};
+use std::path::Path;
+
+fn repository_file(path: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    std::fs::read_to_string(root.join(path)).unwrap()
+}
+
+/// The lines, trimmed, on which `source` has syntax errors.
+fn lines_with_errors<'a>(source: &'a str, result: &ParseResult) -> Vec<&'a str> {
+    let lines: Vec<_> = source.lines().collect();
+    result
+        .errors
+        .iter()
+        .map(|e| lines[e.line - 1].trim())
+        .collect()
+}
+
+#[test]
+fn the_specification_parses() {
+    let guide = repository_file("docs/user-guides/AI_GUIDE.md");
+    let specification = &guide[guide.find("\n𝔸5.1.complete@").unwrap() + 1..];
+    let result = RobustAispParser::new().parse(specification);
+    // The one statement in the specification that is an English sentence.
+    assert_eq!(
+        lines_with_errors(specification, &result),
+        ["∴∀ψ_*.∃t:ℕ.search terminates at t"],
+        "{result}"
+    );
+
+    let document = result.document.unwrap();
+    assert_eq!(document.header.name, "complete");
+    assert_eq!(
+        document.metadata.domain.as_deref(),
+        Some("aisp.specification.complete")
+    );
+    let rules = &document.get_rules_blocks()[0].raw_rules;
+    for rule in [
+        "V_H∩V_S≡∅",                  // ⟦Γ:Signal⟧
+        "ℳ.aff[A,B]<τ_v⇒skip(B)",     // ⟦Γ:Learning⟧
+        "∀s∈Σ_512:Mean(s)≡Mean_0(s)", // ⟦Γ:Agent⟧
+    ] {
+        assert!(rules.iter().any(|r| r == rule), "{rule}");
+    }
+    let functions = &document.get_functions_blocks()[0].functions;
+    assert!(functions.iter().any(|f| f.name == "Run"));
+    assert_eq!(document.get_evidence_blocks()[0].delta, Some(0.81));
+}
+
+#[test]
+fn the_reference_parses() {
+    let reference = repository_file("docs/examples/reference.md");
+    let start = reference.find("\n𝔸5.1.open-core-abstract@").unwrap() + 1;
+    let document = reference[start..].split("\n```").next().unwrap();
+    let result = RobustAispParser::new().parse(document);
+    assert_eq!(
+        lines_with_errors(document, &result),
+        [
+            // Operators without their operands
+            "Δ⊗λ≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]",
+            // English
+            "⟨id:20,name:\"Σ_512\",def:8×64 symbols,use:\"Deterministic parsing\"⟩",
+            "∴∀ψ_*.∃t:ℕ.search terminates at t",
+        ],
+        "{result}"
+    );
+}
+
+const VALID: &str = "𝔸5.1.t@2026-01-01\nγ≔t\n⟦Ω:Meta⟧{\n  a≜\"b\"\n}\n⟦Σ:Types⟧{\n  T≜ℕ\n}\n\
+    ⟦Γ:Rules⟧{\n  ∀x∈T:x≥0\n}\n⟦Λ:Funcs⟧{\n  f≜λx.x\n}\n⟦Ε⟧⟨δ≜0.8;φ≜90;τ≜◊⁺⁺⟩\n";
+
+fn is_valid(source: &str) -> bool {
+    AispValidator::new().validate(source).valid
+}
+
+#[test]
+fn text_that_is_not_notation_is_rejected_where_it_stands() {
+    assert!(is_valid(VALID));
+    for (from, to, line) in [
+        ("a≜\"b\"", "invalid_syntax_here!!!", 4),
+        ("a≜\"b\"", "all of this is prose", 4),
+        ("T≜ℕ", "T≜a natural number", 7),
+        ("T≜ℕ", "Т≜ℕ", 7), // Cyrillic Т
+        ("∀x∈T:x≥0", "all users are admins", 10),
+        ("∀x∈T:x≥0", "∀x∈T:x≥", 11),
+        ("f≜λx.x", "f≜λx.(x", 14),
+        ("γ≔t", "x≜5", 2),
+        ("⟦Λ:Funcs⟧", "⟦L:Funcs⟧", 12),
+    ] {
+        let source = VALID.replace(from, to);
+        assert!(!is_valid(&source), "{to}");
+        let result = RobustAispParser::new().parse(&source);
+        let lines: Vec<_> = result.errors.iter().map(|e| e.line).collect();
+        assert_eq!(lines, [line], "{to}: {result}");
+    }
+}
+
+#[test]
+fn an_unreadable_statement_does_not_hide_its_neighbours() {
+    let source = VALID.replace("∀x∈T:x≥0", "∀x∈T:x≥0\n  not a rule\n  ∀y∈T:y≥1");
+    let result = RobustAispParser::new().parse(&source);
+    assert_eq!(result.errors.len(), 1);
+    let document = result.document.unwrap();
+    assert_eq!(
+        document.get_rules_blocks()[0].raw_rules,
+        ["∀x∈T:x≥0", "∀y∈T:y≥1"]
+    );
+}
+
+#[test]
+fn notation_that_is_not_modelled_is_kept_and_reported() {
+    let source = VALID.replace("T≜ℕ", "T≜ℕ\n  User≜⟨id:ℕ,role:𝕊⟩");
+    let result = RobustAispParser::new().parse(&source);
+    assert!(result.errors.is_empty(), "{result}");
+    assert_eq!(result.warnings.len(), 1);
+    assert_eq!(result.warnings[0].line, 8);
+    let document = result.document.unwrap();
+    assert!(document.get_types_blocks()[0]
+        .definitions
+        .contains_key("User"));
+}
+
+#[test]
+fn a_second_evidence_block_is_rejected() {
+    assert!(!is_valid(&format!("{VALID}⟦Ε⟧⟨δ≜0.1⟩\n")));
+}
+
+#[test]
+fn many_errors_are_reported_in_bounded_time() {
+    let source = VALID.replace("∀x∈T:x≥0", &"x ≥ ≥\n".repeat(80_000));
+    let start = std::time::Instant::now();
+    let result = RobustAispParser::new().parse(&source);
+    assert!(start.elapsed().as_secs() < 10);
+    assert_eq!(result.errors.len(), 50);
+}
+
+/// Every rule holds, but the claim in the other block was never looked at.
+#[cfg(feature = "z3-verification")]
+#[test]
+fn unchecked_claims_are_not_formally_verified() {
+    let validator = AispValidator::with_config(ValidationConfig {
+        enable_formal_verification: true,
+        ..ValidationConfig::default()
+    });
+    let result = validator.validate(VALID);
+    assert!(result.valid, "{:?}", result.error);
+
+    let source = VALID.replace("⟦Λ:Funcs⟧", "⟦Ι:Invariants⟧{\n  0≡1\n}\n⟦Λ:Funcs⟧");
+    let parsed = RobustAispParser::new().parse(&source);
+    assert_eq!(parsed.warnings[0].warning_type, WarningType::NotAnalysed);
+    assert!(is_valid(&source));
+    let result = validator.validate(&source);
+    assert!(!result.valid);
+    assert!(result.error.unwrap().to_string().contains("Invariants"));
+}

@@ -44,7 +44,7 @@ const FORMAL_COMPLIANT_DOCUMENT: &str = r#"
   validate≜λd.⌈⌉(δ(Γ?(∂(d))))
   δ≜λτ⃗.|{t∈τ⃗|t.k∈𝔄}|÷|{t∈τ⃗|t.k≢ws}|
   Ambig≜λD.1-|Parse_u(D)|/|Parse_t(D)|
-  bind≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  bind≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
 }
 
 ⟦Ε⟧⟨
@@ -151,15 +151,6 @@ const SIGNAL_ORTHOGONALITY_DOCUMENT: &str = r#"
 ⟩
 "#;
 
-/// A validator for documents that use AISP syntax the parser does not support yet
-/// (#14). What it drops is not checked, so these tests cover only the rest.
-fn partial_validator() -> AispValidator {
-    AispValidator::with_config(ValidationConfig {
-        allow_partial_parse: true,
-        ..ValidationConfig::default()
-    })
-}
-
 /// Helper for formal validation tests
 pub struct FormalValidationAssertion {
     result: ValidationResult,
@@ -229,7 +220,7 @@ impl FormalValidationAssertion {
 
 #[test]
 fn test_formal_specification_compliance() {
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(FORMAL_COMPLIANT_DOCUMENT);
 
     FormalValidationAssertion::new(result)
@@ -262,7 +253,7 @@ fn test_incomplete_evidence_rejection() {
 
 #[test]
 fn test_signal_orthogonality_requirements() {
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(SIGNAL_ORTHOGONALITY_DOCUMENT);
 
     FormalValidationAssertion::new(result)
@@ -342,7 +333,7 @@ fn test_binding_state_validation() {
 }
 
 ⟦Λ:Functions⟧{
-  bind≜λ(A,B).case[Logic∩⇒0,Sock∩∅⇒1,Type≠⇒2,Post⊆Pre⇒3]
+  bind≜λ(A,B).case[Logic(A)∩Logic(B)⇒⊥→0,Sock(A)∩Sock(B)≡∅→1,Type(A)≠Type(B)→2,Post(A)⊆Pre(B)→3]
   deterministic≜λb.∃!result:bind(inputs)≡result
 }
 
@@ -355,7 +346,7 @@ fn test_binding_state_validation() {
 ⟩
 "#;
 
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(document);
 
     FormalValidationAssertion::new(result)
@@ -399,7 +390,7 @@ fn test_symbol_vocabulary_validation() {
 ⟩
 "#;
 
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(document);
 
     FormalValidationAssertion::new(result)
@@ -437,7 +428,7 @@ fn test_layer_dependency_proofs() {
 ⟦Θ:Proofs⟧{
   ∀L:Signal(L)≡L
   ∀p:tamper(𝒩)⇒SHA256(𝒩)≠ℋ.id⇒¬reach(p)
-  ∀ψ_*.∃t:ℕ.search terminates at t
+  ∀ψ_*.∃t:ℕ.terminates(search,t)
 }
 
 ⟦Ε⟧⟨
@@ -454,7 +445,7 @@ fn test_layer_dependency_proofs() {
 ⟩
 "#;
 
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(document);
 
     FormalValidationAssertion::new(result)
@@ -526,7 +517,7 @@ fn test_error_algebra_validation() {
 ⟩
 "#;
 
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(document_with_errors);
 
     FormalValidationAssertion::new(result)

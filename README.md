@@ -48,17 +48,23 @@ The verifier runs on the parsed AST, at one of these levels:
 | **Formal** | Semantic, plus a Z3 verdict on every `⟦Γ⟧` rule |
 
 A document that cannot be parsed in full is invalid at every level, because the
-unread part was never checked. The parser does not support all of AISP 5.1 yet (for
-example `⊢…` declarations, `⊕`, `ℝ⁷⁶⁸`, and tuple or function types), so this also
-affects some valid documents. `--allow-partial` accepts such a document and lists what
-was dropped; the formal level rejects it regardless.
+unread part was never checked. Each error is reported at its line and column, and
+`--allow-partial` accepts the rest of the document; the formal level rejects it
+regardless.
+
+The parser reads the notation of the whole [AISP 5.1 specification](docs/user-guides/AI_GUIDE.md),
+except where the specification does not follow its own grammar: one theorem there is an
+English sentence. Only part of the notation is also *modelled*. Statements outside that
+part, such as tuple types or `⊕` rules, are checked for form only, and blocks such as
+`⟦Θ⟧` and `⟦ℭ⟧` are read but what they state is not checked. A warning says so in both
+cases, and neither ever counts as formally verified.
 
 #### The formal level
 
 Each rule is negated and given to Z3. `unsat` means **proved**, `sat` means
 **refuted** (with a counterexample), and anything else is **unknown**. A document
-is valid at this level only if it parsed completely, has at least one rule, and every
-rule was proved.
+is valid at this level only if it parsed completely, has at least one rule, every rule
+was proved, and no other block makes claims that were not checked.
 
 The supported fragment is quantified linear and simple non-linear arithmetic over
 `ℕ ℤ ℝ`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in

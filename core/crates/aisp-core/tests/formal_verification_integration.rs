@@ -137,7 +137,6 @@ fn test_temporal_formal_verification() {
     let mut config = ValidationConfig::default();
     config.enable_formal_verification = true;
     config.strict_formal_verification = false;
-    config.allow_partial_parse = true; // `State→State` is not supported yet, #14
     config.include_timing = true;
     let result = AispValidator::with_config(config).validate(document);
 
@@ -506,7 +505,7 @@ fn partly_parsed_documents_are_rejected_unless_allowed() {
   T≜ℕ
 }
 ⟦Γ:Rules⟧{
-  ∀x∈{}:x<x
+  ∀x∈:x<x
 }
 ⟦Λ:Funcs⟧{
   f≜λx.x

@@ -7,17 +7,8 @@ use aisp_core::{
     ast::canonical::{CanonicalAispDocument as AispDocument, *},
     parser::robust_parser::AispParser,
     semantic::QualityTier,
-    validator::{AispValidator, ValidationConfig},
+    validator::AispValidator,
 };
-
-/// A validator for documents that use AISP syntax the parser does not support yet
-/// (#14). What it drops is not checked, so these tests cover only the rest.
-fn partial_validator() -> AispValidator {
-    AispValidator::with_config(ValidationConfig {
-        allow_partial_parse: true,
-        ..ValidationConfig::default()
-    })
-}
 
 /// Builder for creating parser test cases
 pub struct ParserTestBuilder {
@@ -322,7 +313,7 @@ fn test_validation_integration() {
 
 ⟦Ε⟧⟨δ≜0.75;φ≜95;τ≜◊⁺⟩"#;
 
-    let validator = partial_validator();
+    let validator = AispValidator::new();
     let result = validator.validate(input);
 
     // Just verify the validation runs without panic
@@ -332,7 +323,7 @@ fn test_validation_integration() {
 }
 
 #[test]
-#[ignore = "#18: parser is intentionally lenient; recovery accepts this input. Stricter rejection pending consolidation"]
+#[ignore = "#18: a lone name is an expression in the specification's grammar; rejecting one needs name resolution"]
 fn test_invalid_syntax() {
     let input = r#"𝔸5.1.Invalid@2026-01-25
 
