@@ -290,6 +290,7 @@ fn defined_names_are_found_in_every_form() {
         ("(\"≜(\",ℕ)≜b", vec!["ℕ"]),
         ("a.ℕ≜b", vec!["a"]),
         ("≥≜b", vec!["≥"]),
+        (".≜b", vec!["."]),
         ("T:Type,ℕ:Type≜ℤ", vec!["T", "ℕ"]),
         ("0≡1", vec![]),
     ] {
