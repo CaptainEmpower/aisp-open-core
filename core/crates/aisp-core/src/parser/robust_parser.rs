@@ -10,7 +10,7 @@ use crate::ast::canonical::{
     TypeDefinition, TypeExpression, TypesBlock,
 };
 use pest::Parser;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 // Import SRP content parsers
@@ -20,6 +20,7 @@ use super::content::{
     TypeContentParser,
 };
 use super::notation::{self, NotationError, Statement};
+use crate::rule_verification::defined_names;
 
 //
 // MODULE: TYPES AND CONFIGURATION
@@ -556,6 +557,9 @@ impl RobustAispParser {
         let mut unmodelled_definitions = false;
         let mut not_analysed = Vec::new();
         let mut not_checked = Vec::new();
+        // What ⟦Χ⟧ defines must not differ from what the solver is told.
+        let mut defined_in_errors = Vec::new();
+        let mut used = String::new();
         for block in body.blocks {
             found.extend(block.errors);
             let category = block.name.split(':').next().unwrap_or_default();
@@ -571,6 +575,10 @@ impl RobustAispParser {
                 "Ω" | "Σ" | "Γ" | "Λ" | "Ε" => {
                     let target = block_for(&mut document.blocks, category);
                     for statement in block.statements {
+                        if matches!(category, "Σ" | "Γ" | "Λ") {
+                            used.push_str(&statement.text);
+                            used.push('\n');
+                        }
                         // Rules are left to the solver, which decides or says it cannot.
                         if statement.is_claim && category != "Γ" {
                             claims.push(statement.at);
@@ -583,8 +591,13 @@ impl RobustAispParser {
                 }
                 // Says how errors are handled, not what holds.
                 "Χ" => {
-                    let stated = block.statements.iter().filter(|s| s.is_claim);
-                    claims.extend(stated.map(|s| s.at));
+                    for statement in &block.statements {
+                        if statement.is_claim {
+                            claims.push(statement.at);
+                        }
+                        let names = defined_names(&statement.text);
+                        defined_in_errors.extend(names.into_iter().map(|n| (statement.at, n)));
+                    }
                     not_analysed.push((block.span.start, block.name));
                 }
                 // The specification's other blocks, and those of existing documents.
@@ -641,6 +654,23 @@ impl RobustAispParser {
                     claims.len()
                 ),
                 "State what must be checked as ⟦Γ⟧ rules".to_string(),
+            ));
+        }
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let words: HashSet<&str> = used.split(|c| !is_word(c)).collect();
+        let symbols: HashSet<char> = used.chars().collect();
+        let clash = defined_in_errors.iter().find(|(_, name)| {
+            words.contains(name.as_str())
+                || !name.chars().all(is_word) && name.chars().all(|c| symbols.contains(&c))
+        });
+        if let Some((at, name)) = clash {
+            let (line, column) = line_column(input, *at);
+            warnings.push(ParseWarning::new(
+                WarningType::NotAnalysed,
+                line,
+                column,
+                format!("⟦Χ⟧ defines '{name}' at line {line}, which the rules or definitions use"),
+                "Define it in ⟦Σ⟧ or ⟦Λ⟧".to_string(),
             ));
         }
         if let Some(first) = unmodelled.first() {

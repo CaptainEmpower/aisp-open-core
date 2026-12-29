@@ -561,45 +561,70 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// `name≜…`, `f(x)≔…`, `|𝔅|≜…` or `⊕≜…`
+    /// `name≜…`, `f(x:ℕ)≔…`, `|𝔅|≜…` or `⊕≜…`. As in the specification, the
+    /// definition takes the rest of the statement, except that `a≜b ⊢c` is read
+    /// as the claim it may be.
     fn is_definition(&self, first: usize) -> bool {
-        let mut i = first;
-        while i < self.next {
-            let token = &self.tokens[i];
-            if matches!(self.text(token), "≜" | "≔") {
-                return i > first;
+        let tokens = &self.tokens[first..self.next];
+        let mut depth = 0;
+        let mut annotated = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let text = self.text(token);
+            if depth == 0 && matches!(text, "≜" | "≔") {
+                return i > 0 && !self.asserts(&tokens[i..]);
             }
-            let part_of_name = i == first && token.kind != Kind::Literal
-                || matches!(
-                    token.kind,
-                    Kind::Name | Kind::Bar(_) | Kind::Open(_) | Kind::Postfix
-                )
-                || matches!(self.text(token), ":" | "." | ",");
-            // Only a symbol that is itself defined may be an operator.
-            let alone = is_operator(Some(token.kind)) && i == first;
-            if !part_of_name
-                || alone
-                    && !self
-                        .tokens
-                        .get(i + 1)
-                        .is_some_and(|t| matches!(self.text(t), "≜" | "≔"))
-            {
+            let part_of_name = match token.kind {
+                Kind::Open(_) => {
+                    depth += 1;
+                    true
+                }
+                Kind::Close(_) => {
+                    depth -= 1;
+                    true
+                }
+                Kind::Name | Kind::Bar(_) | Kind::Postfix | Kind::Comma => true,
+                Kind::Literal => i > 0,
+                _ if text == ":" => {
+                    annotated = true;
+                    true
+                }
+                _ if text == "." => true,
+                _ if annotated && matches!(text, "→" | "×") => true,
+                // Only a symbol that is itself defined may be an operator.
+                kind => {
+                    let next = tokens.get(i + 1).map(|t| self.text(t));
+                    i == 0 && is_operator(Some(kind)) && matches!(next, Some("≜" | "≔"))
+                }
+            };
+            if !part_of_name {
                 return false;
             }
-            i = token.partner.map_or(i, |end| end.max(i)) + 1;
         }
         false
     }
 
-    /// `⊢ND∧CAT∧ΠΣ`: the logics a document assumes, not a claim.
+    /// Whether `⊢` or its like occurs outside brackets.
+    fn asserts(&self, tokens: &[Token]) -> bool {
+        let mut depth = 0;
+        tokens.iter().any(|t| {
+            match t.kind {
+                Kind::Open(_) => depth += 1,
+                Kind::Close(_) => depth -= 1,
+                _ => {}
+            }
+            depth == 0 && self.text(t).starts_with(['⊢', '⊨', '⊬', '⊭'])
+        })
+    }
+
+    /// `⊢ND∧CAT∧ΠΣ∧μ`: the logics a document assumes, not a claim. Any other
+    /// name may be a formula that the document defines.
     fn names_logic(&self, first: usize) -> bool {
         let tokens = &self.tokens[first..self.next];
-        let is_logic = |name: &str| name.chars().all(|c| c.is_alphabetic() && !c.is_lowercase());
         self.text(&tokens[0]) == "⊢"
             && tokens.len().is_multiple_of(2)
             && tokens[1..].iter().enumerate().all(|(i, t)| {
                 if i % 2 == 0 {
-                    is_logic(self.text(t))
+                    matches!(self.text(t), "ND" | "CAT" | "ΠΣ" | "μ")
                 } else {
                     self.text(t) == "∧"
                 }
@@ -1199,7 +1224,16 @@ mod tests {
             ("|𝔅|≜1", false),
             ("⊕≜+1", false),
             ("◊⁺⁺≜1", false),
-            ("⊢ND∧CAT∧ΠΣ", false),
+            ("⊢ND∧CAT∧ΠΣ∧μ", false),
+            ("h:ℕ→ℕ≜λx.x", false),
+            ("a≜(b⊢c)", false),
+            ("a≜b∧c", false),
+            ("a≜b ⊢c", true),
+            ("⊢P", true),
+            ("⊢FALSE", true),
+            ("(0≡1)≜⊤", true),
+            ("x[0≡1]≜⊤", true),
+            ("(a≜b)", true),
             ("0≡1", true),
             ("a≜b∘⟦Γ⟧{c}", true),
             ("a≜⟦Γ⟧≫⟦Λ⟧", false),

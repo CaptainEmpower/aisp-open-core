@@ -181,12 +181,16 @@ impl Encoder<'_> {
 
     /// Resolve a type through the document's `⟦Σ⟧` aliases.
     fn resolve(&self, ty: &TypeRef) -> Result<Ty, String> {
-        let mut seen: Vec<&str> = Vec::new();
+        self.resolve_alias(ty, &mut Vec::new())
+    }
+
+    /// `seen`: the aliases that `ty` was reached through.
+    fn resolve_alias<'t>(&'t self, ty: &'t TypeRef, seen: &mut Vec<&'t str>) -> Result<Ty, String> {
         let mut current = ty;
         loop {
             match current {
                 TypeRef::PowerSet(inner) => {
-                    return match self.resolve(inner)? {
+                    return match self.resolve_alias(inner, seen)? {
                         Ty::Nat => Ok(Ty::Set(Base::Nat)),
                         Ty::Int => Ok(Ty::Set(Base::Int)),
                         Ty::Real => Ok(Ty::Set(Base::Real)),

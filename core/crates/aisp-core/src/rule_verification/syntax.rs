@@ -79,6 +79,14 @@ enum Tok {
     Call,
 }
 
+/// Symbols that a rule gives a meaning of its own, whatever the document defines.
+/// Those of types are not among them: a definition replaces their meaning.
+pub(super) fn is_built_in(name: &str) -> bool {
+    matches!(name, "true" | "false")
+        || name.chars().count() == 1
+            && name.contains(|c| "⊤⊥∅𝒫λ∀∃¬￢∧∨⇒→⇔↔=≡≠<≤>≥∈∉⊆+-*×·%∪∩".contains(c))
+}
+
 /// Comments must be gone already: here their signs are unsupported symbols, so a
 /// disagreement on what is a comment cannot shorten a formula.
 fn lex(src: &str) -> Result<Vec<Tok>, String> {
@@ -177,17 +185,44 @@ fn parse_definition<T>(src: &str, value: fn(&mut Parser) -> Result<T, String>) -
     names.into_iter().map(|n| (n, Err(reason()))).collect()
 }
 
-/// Every name to the left of `≜` or `≔`, up to a `:`. For `f(x)≜…` that includes
-/// `x`, which is no loss: such a definition is outside the fragment.
-pub(super) fn defined_names(src: &str) -> Vec<String> {
+/// Every name to the left of `≜` or `≔`: `f` in `f(x)≜…`, `a` and `b` in
+/// `(a,b)≜…`, and `T` in `T:Type≜…`.
+pub(crate) fn defined_names(src: &str) -> Vec<String> {
     let Some((head, _)) = src.split_once(['≜', '≔']) else {
         return Vec::new();
     };
-    let head = head.split(':').next().unwrap_or_default();
-    head.split(|c: char| c.is_whitespace() || "()[]{}⟨⟩,|".contains(c))
-        .filter(|n| !n.is_empty())
-        .map(str::to_string)
-        .collect()
+    let mut names: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut depth = 0;
+    let mut annotation = None; // the depth of the `:` before it
+    let mut parameters = false; // a bracket here would hold them
+    for c in head.chars().chain([',']) {
+        if !c.is_whitespace() && !"()[]{}⟨⟩,:|".contains(c) {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            let word = std::mem::take(&mut word);
+            if annotation.is_none() && (depth == 0 || !parameters) {
+                parameters |= depth == 0;
+                names.push(word);
+            }
+        }
+        match c {
+            '(' | '[' | '{' | '⟨' => depth += 1,
+            ')' | ']' | '}' | '⟩' => {
+                depth -= 1;
+                annotation = annotation.filter(|at| *at <= depth);
+            }
+            ':' if annotation.is_none() => annotation = Some(depth),
+            ',' => {
+                annotation = annotation.filter(|at| *at < depth);
+                parameters &= depth > 0;
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 /// `true` and `false` are constants wherever they are read, so nothing may bind them.

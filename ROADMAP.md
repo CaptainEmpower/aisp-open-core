@@ -56,7 +56,7 @@ The README and reference docs must not state what the repository cannot demonstr
 | ID | Item | Acceptance criteria | Status |
 |----|------|---------------------|--------|
 | R-06 | Rewrite README/reference claims: present 40–65%, <2%, 97×, and +22% SWE-bench as hypotheses under validation or remove them; remove "mathematically proven" language; clarify the Harvard badge refers to an ALM capstone | No quantitative claim in README/docs without a linked artifact (data, harness, or citation) | Planned |
-| R-07 | Reconcile contradictory research docs: `VERIFICATION_SUCCESS_REPORT.md` ("MATHEMATICALLY PROVEN") vs `soundness_completeness_analysis.md` ("DO NOT RELY ON CURRENT VERIFICATION RESULTS") — keep the accurate one, retract or annotate the other | A single, consistent statement of verification status in `docs/research/` | Done — the reports that overstate it, in `docs/` and `core/`, carry a retraction notice |
+| R-07 | Reconcile contradictory research docs: `VERIFICATION_SUCCESS_REPORT.md` ("MATHEMATICALLY PROVEN") vs `soundness_completeness_analysis.md` ("DO NOT RELY ON CURRENT VERIFICATION RESULTS") — keep the accurate one, retract or annotate the other | A single, consistent statement of verification status in `docs/research/` | Done — the reports in `docs/research/` that overstate it carry a retraction notice, as do the validation reports in `core/`. The ADRs in `core/docs/adr/` are kept as written, with a notice in their index |
 | R-08 | Replace hardcoded results in `reference_validator/feature_verification.rs` with real checks or explicit `NotImplemented` status | No verification path returns `smt_verified: true` from a constant | Planned |
 
 ## Phase 2 — Engineering consolidation

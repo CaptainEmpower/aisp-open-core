@@ -281,8 +281,8 @@ fn test_concurrent_security() {
             for i in 0..attacks_per_thread {
                 // Create adversarial content for this thread
                 let malicious_content = format!(
-                    "𝔸5.1.ConcurrentAttack{}_{}\n\n⟦Ω:Meta⟧{{\n  attacker≜\"thread_{}_{}\"\n  payload≜\"{}\"\n}}",
-                    thread_id, i, thread_id, i, "A".repeat(1000)
+                    "𝔸5.1.ConcurrentAttack{}_{}@2026-01-01\n\n⟦Ω:Meta⟧{{\n  attacker≜\"thread_{}_{}\"\n  payload≜\"{}\"\n}}",
+                    thread_id, i, thread_id, i, format!("\u{200B}{}", "A".repeat(1000))
                 );
 
                 let test_path = format!("/tmp/concurrent_attack_{}_{}.aisp", thread_id, i);

@@ -1,4 +1,11 @@
 # Formal Methods Implementation Plan
+
+> **Retracted (2026-12).** This was written while the verifier reported every
+> rule as proved, false ones included (#33, #34). Do not rely on it. For what is actually
+> verified, see [Formal level](../../README.md#the-formal-level) and the
+> known-answer results in [`evidence/camel-lemmas/RESULTS.md`](../../evidence/camel-lemmas/RESULTS.md).
+> Kept for the record only.
+
 **AISP Workspace Restoration & Enhancement**
 
 ## 🎯 **Objective**

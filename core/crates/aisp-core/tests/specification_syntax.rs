@@ -241,3 +241,21 @@ fn comments_do_not_change_what_is_proved() {
         assert_eq!(validator.validate(&source).valid, proved, "{rule}");
     }
 }
+
+#[cfg(feature = "z3-verification")]
+#[test]
+fn error_definitions_cannot_change_what_the_rules_mean() {
+    let is_valid = |errors: &str| {
+        let source = VALID.replace("⟦Ε⟧", &format!("⟦Χ:Errors⟧{{{errors}}}\n⟦Ε⟧"));
+        assert_ne!(source, VALID);
+        let config = ValidationConfig {
+            enable_formal_verification: true,
+            ..ValidationConfig::default()
+        };
+        AispValidator::with_config(config).validate(&source).valid
+    };
+    assert!(is_valid("ε_bad≜⟨0≡1,reject⟩"));
+    for errors in ["ℕ≜ℤ", "≥≜lt", "ε,ℕ≜ℤ"] {
+        assert!(!is_valid(errors), "{errors}");
+    }
+}

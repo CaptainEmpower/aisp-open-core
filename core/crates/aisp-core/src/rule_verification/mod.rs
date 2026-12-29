@@ -23,6 +23,8 @@
 mod encode;
 mod syntax;
 
+pub(crate) use syntax::defined_names;
+
 use crate::ast::canonical::{CanonicalAispBlock, CanonicalAispDocument};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -95,9 +97,8 @@ pub fn verify_rules(
     let start = Instant::now();
     let defs = definitions(document);
     // They are read as constants, so another meaning cannot be honoured.
-    let redefined = ["true", "false"]
-        .into_iter()
-        .find(|n| defs.types.contains_key(*n) || defs.functions.contains_key(*n));
+    let mut defined = defs.types.keys().chain(defs.functions.keys());
+    let redefined = defined.find(|n| syntax::is_built_in(n));
     let rules = rule_texts(document)
         .into_iter()
         .map(|rule| {
@@ -201,7 +202,10 @@ fn describe_model(model: &str) -> String {
             let ours = !base.contains('!')
                 && index.chars().all(|c| c.is_ascii_digit())
                 && value.trim() != "{";
-            ours.then(|| format!("{base} = {value}"))
+            // No reader needs thousands of digits.
+            let shown: String = value.chars().take(200).collect();
+            let more = if shown.len() < value.len() { "…" } else { "" };
+            ours.then(|| format!("{base} = {shown}{more}"))
         })
         .collect();
     lines.sort();
@@ -226,7 +230,8 @@ fn rule_texts(document: &CanonicalAispDocument) -> Vec<&str> {
 
 fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
     let mut defs = encode::Definitions::default();
-    // Names defined where the rules do not look.
+    // Names defined where the rules do not look. Of ⟦Χ⟧, which is not part of
+    // `document`, the parser reports those that the rules use.
     let mut elsewhere = Vec::new();
     for block in &document.blocks {
         match block {
@@ -258,6 +263,13 @@ fn definitions(document: &CanonicalAispDocument) -> encode::Definitions {
             CanonicalAispBlock::Rules(_) => {}
             CanonicalAispBlock::Meta(meta) => elsewhere.extend(&meta.raw_entries),
             CanonicalAispBlock::Evidence(evidence) => elsewhere.extend(&evidence.raw_evidence),
+        }
+    }
+    for (name, function) in &mut defs.functions {
+        if let Some(ty) = defs.types.get_mut(name) {
+            let reason = "defined more than once".to_string();
+            *ty = Err(reason.clone());
+            *function = Err(reason);
         }
     }
     for name in elsewhere.into_iter().flat_map(|s| syntax::defined_names(s)) {

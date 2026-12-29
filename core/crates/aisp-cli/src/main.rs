@@ -70,7 +70,7 @@ struct Cli {
     #[arg(long = "formal-verification")]
     formal_verification: bool,
 
-    /// Z3 timeout in seconds, per rule. Z3 can overrun it on some non-linear rules
+    /// Z3 timeout in seconds, per rule. Z3 can overrun it on some non-linear rules and huge constants
     #[cfg(feature = "z3-verification")]
     #[arg(long = "z3-timeout", default_value = "30")]
     z3_timeout: u64,

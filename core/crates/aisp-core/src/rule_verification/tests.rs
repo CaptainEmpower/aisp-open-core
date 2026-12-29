@@ -222,6 +222,52 @@ fn a_definition_elsewhere_leaves_no_single_meaning() {
 }
 
 #[test]
+fn a_long_counterexample_is_cut() {
+    let nines = "9".repeat(900);
+    match outcome(&format!("∀x∈ℕ:{nines}≥x")) {
+        RuleOutcome::Refuted { counterexample } => assert!(counterexample.len() < 300),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_built_in_symbol_cannot_be_redefined() {
+    for (definition, rule) in [
+        ("true≜⊥", "∀x∈ℕ:true"),
+        ("⊤≜⊥", "∀x∈ℕ:⊤"),
+        ("∅≜𝒰", "∀x∈ℤ:x∉∅"),
+        ("≥≜lt", "∀x∈ℕ:x≥0"),
+        ("x,≥≜lt", "∀x∈ℕ:x≥0"),
+    ] {
+        let report = report(&[definition], &[], &[rule]);
+        unknown(report.rules[0].outcome.clone(), "redefines");
+    }
+}
+
+#[test]
+fn a_type_and_a_function_cannot_share_a_name() {
+    let report = report(&["f≜ℕ"], &["f≜λ(x).x"], &["f(1)≡1", "∀x∈f:x≥0"]);
+    for rule in report.rules {
+        unknown(rule.outcome, "more than once");
+    }
+}
+
+#[test]
+fn defined_names_are_found_in_every_form() {
+    for (definition, names) in [
+        ("f≜λx.x", vec!["f"]),
+        ("f(x:ℕ,ℤ)≔x", vec!["f"]),
+        ("f(x:ℕ) g≜x", vec!["f", "g"]),
+        ("(a,b)≜c", vec!["a", "b"]),
+        ("|𝔅|≜1", vec!["𝔅"]),
+        ("T:Type,ℕ:Type≜ℤ", vec!["T", "ℕ"]),
+        ("0≡1", vec![]),
+    ] {
+        assert_eq!(defined_names(definition), names, "{definition}");
+    }
+}
+
+#[test]
 fn membership_in_a_type_or_set_is_checked() {
     refuted("∀x∈ℤ:x∈ℕ");
     refuted("∀x∈ℤ:x∉ℕ");

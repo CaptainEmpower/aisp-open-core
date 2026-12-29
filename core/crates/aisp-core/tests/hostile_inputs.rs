@@ -34,6 +34,10 @@ fn hostile_rules_are_rejected_quickly() {
         ("power set of a name", "𝒫A".to_string()),
         ("negated operator name", "¬OR".to_string()),
         ("negated operator names", "p∧¬AND∨(¬XOR)".to_string()),
+        (
+            "cyclic power set",
+            "x≡x\n}\n⟦Σ:T⟧{\nS≜𝒫(S)\n}\n⟦Γ:R⟧{\n∀x∈S:x≡x".to_string(),
+        ),
         ("marks", "²".repeat(100_000)),
     ];
 

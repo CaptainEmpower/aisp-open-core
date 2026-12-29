@@ -65,8 +65,9 @@ Each rule is negated and given to Z3. `unsat` means **proved**, `sat` means
 is valid at this level only if it parsed completely, has at least one rule, every rule
 was proved, and nothing outside `⟦Γ⟧` makes claims that were not checked. That
 includes invariants in `⟦Ω⟧`, such as `∀D∈AISP:Ambig(D)<0.02`, and `⊢` claims in `⟦Ε⟧`:
-only definitions such as `name≜…`, and `⊢ND∧CAT`, which names the logics a document
-assumes, are not claims.
+only definitions such as `name≜…`, and `⊢ND∧CAT∧ΠΣ∧μ`, which names the logics a
+document assumes, are not claims. A definition takes the rest of its statement:
+`a≜b∧c` defines `a` as `b∧c` and claims nothing.
 
 The supported fragment is quantified linear and simple non-linear arithmetic over
 `ℕ ℤ ℝ`, booleans, sets of those (`∪ ∩ ∈ ∉ ⊆ ∅ 𝒫`), and symbols defined in
@@ -75,7 +76,7 @@ division, record, enum or refinement types, or `if … then … else` are report
 unknown, never as proved. Subtraction on `ℕ` is integer subtraction (`2-3` is `-1`,
 not `0`), so check that this is the meaning you intend. Each rule has a time limit, which
 Z3 enforces itself and can overrun by several seconds or more on some non-linear
-rules, such as `(x*x)%4`.
+rules, such as `(x*x)%4`, and on constants thousands of digits long.
 
 [`evidence/camel-lemmas`](evidence/camel-lemmas/README.md) holds lemmas with known
 answers, and CI requires the right verdict on all of them.
