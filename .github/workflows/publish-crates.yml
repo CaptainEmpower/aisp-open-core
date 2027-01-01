@@ -151,3 +151,31 @@ jobs:
         env:
           CARGO_REGISTRIES_CAPTAIN_TOKEN: ${{ steps.write-token.outputs.token }}
         run: cargo publish --no-verify --registry captain -p "$CRATE"
+
+      # Its own token: publishing may have used up the first one's lifetime.
+      - name: Mint a token for the SBOMs (step output only)
+        id: sbom-token
+        uses: CaptainEmpower/artify-action@36f4cc232076531b384f760f469efbcea3e381e2 # main
+        with:
+          ecosystem: cargo
+          registry-url: https://cargo.artify.monster
+          token-mode: exchange
+          scopes: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'packages:read' || 'packages:read packages:write' }}
+          ttl-seconds: "1800"
+          export: "false"
+
+      - name: Attach the SBOMs (or only check them, on a dry run)
+        uses: CaptainEmpower/artify-action/attest@08565d3eab45d952e329b0a17605a3be74afd6db
+        env:
+          # For `cargo fetch` only: the SBOM generator does not get it.
+          CARGO_REGISTRIES_CAPTAIN_TOKEN: ${{ steps.sbom-token.outputs.token }}
+        with:
+          ecosystem: cargo
+          tenant: captain
+          token: ${{ steps.sbom-token.outputs.token }}
+          packages: ${{ env.CRATE }}
+          # Skips what another commit published; a re-run repairs a failed attach.
+          published-from-checkout: "true"
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          read-back: "true"
+          on-failure: fail
